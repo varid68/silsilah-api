@@ -25,14 +25,53 @@ file `.env`, URI admin, atau JSON keluarga. API membaca data dari Supabase.
 
 ## Nomor HP yang dibagikan
 
-Terapkan migrasi sebelum merilis versi API yang menyediakan
-`GET /api/v1/members/:personId/phone`. Endpoint memakai kunci baca keluarga yang
-sama dengan endpoint data lainnya dan tidak memerlukan akun per anggota. Tanpa
-izin berbagi, API mengembalikan `{"phoneNumber":null}`. Respons tidak di-cache.
-Nomor tidak ikut di respons pohon atau daftar anggota.
+`GET /api/v1/members/:personId/phone` membutuhkan **kunci baca keluarga dan sesi
+akun akses**. Versi aplikasi lama tidak lagi bisa membaca nomor; pohon dan daftar
+anggota tetap berjalan. Tanpa izin berbagi, pengguna yang sudah masuk mendapat
+`{"phoneNumber":null}`. Nomor tidak ikut di respons pohon atau daftar anggota
+dan tidak di-cache.
 
 Aktifkan `PersonPrivateContact.phoneShared` hanya jika pemilik nomor menyetujui
-akses bagi seluruh pengguna aplikasi. Role runtime `silsilah_reader` hanya perlu
-`SELECT` pada view `SharedPersonPhone`, bukan tabel `PersonPrivateContact`.
+akses bagi pemegang akun akses. Kedua akun memiliki cakupan yang sama. Role
+runtime `silsilah_reader` hanya perlu `SELECT` pada view `SharedPersonPhone`,
+bukan tabel `PersonPrivateContact`.
 Jika nama role berbeda, atau role dibuat setelah migrasi, berikan `SELECT` pada
 view itu secara terpisah. Jangan mengekspos skema keluarga ke Data API Supabase.
+
+### Membuat dua akun awal
+
+1. Matikan pendaftaran publik pada pengaturan Supabase Auth dan pastikan provider
+   email/password aktif. Jangan menambahkan `silsilah_auth` ke exposed schemas.
+2. Jalankan `npm run db:migrate` dengan `DIRECT_URL` admin. Migrasi memberi
+   `silsilah_reader` hak baca mapping akun dan hak tulis terbatas untuk sesi,
+   tanpa memberinya hak mengubah akun atau data keluarga. Sesuaikan grant jika
+   menggunakan role runtime lain.
+3. Set `CONTACT_SUPABASE_URL` dan `CONTACT_SUPABASE_PUBLISHABLE_KEY` (atau legacy
+   anon key) pada API. Di terminal admin lokal saja, set juga
+   `CONTACT_SUPABASE_ADMIN_KEY` (secret/service_role), `CONTACT_ADMIN_DATABASE_URL`
+   (koneksi DB admin untuk proyek yang sama), `CONTACT_ACCOUNT_1_EMAIL`, dan
+   `CONTACT_ACCOUNT_2_EMAIL` (dua alamat email yang berbeda dan kamu kuasai).
+   Jalankan `npm run accounts:provision` dari
+   `apps/api`. Skrip membuat `keluarga-1` dan `keluarga-2` dengan kata sandi acak,
+   menampilkannya sekali di terminal pribadi, dan tidak menimpa akun yang ada.
+   Simpan di pengelola kata sandi dan bagikan secara pribadi. Jangan masukkan
+   kredensial admin atau kata sandi ke repo, mobile, chat, atau log deploy.
+4. Deploy API sebelum build baru dirilis ke Google Play. Uji versi lama tanpa
+   sesi, kedua akun, logout, dan anggota yang tidak membagikan nomor.
+
+Sesi kontak tersendiri berlaku **30 hari tanpa aktivitas akses**. Aplikasi
+memvalidasi sesi ketika dibuka kembali; API juga memvalidasinya saat membaca
+nomor HP. Hanya hash token sesi yang disimpan di database. Logout mengakhiri sesi
+pada perangkat itu jika server dapat dijangkau. Untuk mencabut akun segera,
+jalankan di SQL Editor sebagai admin (ganti username sesuai kebutuhan):
+
+```sql
+BEGIN;
+UPDATE silsilah_auth.contact_account SET enabled = false WHERE username = 'keluarga-1';
+DELETE FROM silsilah_auth.contact_session
+WHERE user_id = (SELECT user_id FROM silsilah_auth.contact_account WHERE username = 'keluarga-1');
+COMMIT;
+```
+
+Sebelum mengaktifkan lagi akun yang bocor, ganti kata sandinya di Supabase Auth,
+lalu set `enabled = true`. Mengganti kata sandi saja tidak mencabut sesi kontak.

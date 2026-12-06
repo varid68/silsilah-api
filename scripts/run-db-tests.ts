@@ -30,7 +30,7 @@ async function main() {
     execFileSync(process.execPath, [resolve(cwd, 'node_modules/prisma/build/index.js'), 'migrate', 'deploy'],
       { cwd, env, stdio: 'inherit' });
     execFileSync(process.execPath, [resolve(cwd, 'node_modules/jest/bin/jest.js'),
-      '--config', 'jest.db.config.cjs', '--runInBand'], { cwd, env, stdio: 'inherit' });
+      '--config', 'jest.db.config.cjs', '--runInBand', ...process.argv.slice(2)], { cwd, env, stdio: 'inherit' });
   } finally { await pg.stop(); }
 }
 void main().catch(error => { console.error(error); process.exitCode = 1; });

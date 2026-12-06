@@ -1,10 +1,11 @@
-import { Controller, Get, Header, Param, Query } from '@nestjs/common';
+import { Controller, Get, Header, Headers, Param, Query } from '@nestjs/common';
+import { ContactAuthService } from './contact-auth.service';
 import { FamilyService } from './family.service';
 import { MemberQueryDto } from './member-query.dto';
 
 @Controller()
 export class FamilyController {
-  constructor(private readonly family: FamilyService) {}
+  constructor(private readonly family: FamilyService, private readonly auth: ContactAuthService) {}
 
   @Get('family')
   @Header('Cache-Control', 'private, max-age=30')
@@ -25,5 +26,8 @@ export class FamilyController {
 
   @Get('members/:personId/phone')
   @Header('Cache-Control', 'private, no-store')
-  phone(@Param('personId') id: string) { return this.family.sharedPhone(id); }
+  async phone(@Param('personId') id: string, @Headers('authorization') authorization?: string) {
+    await this.auth.session(authorization);
+    return this.family.sharedPhone(id);
+  }
 }

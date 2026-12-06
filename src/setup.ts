@@ -10,7 +10,7 @@ export function setupApp(app: INestApplication, corsOrigins: string[] = []) {
   app.use(`/${appSharePath}`, helmet.contentSecurityPolicy({
     directives: { scriptSrc: ["'self'", shareRedirectScriptHash] },
   }));
-  app.enableCors({ origin: corsOrigins.length ? corsOrigins : false, methods: ['GET'] });
+  app.enableCors({ origin: corsOrigins.length ? corsOrigins : false, methods: ['GET', 'POST'] });
   app.useGlobalPipes(new ValidationPipe({
     transform: true, whitelist: true, forbidNonWhitelisted: true,
   }));

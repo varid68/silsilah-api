@@ -18,7 +18,9 @@ const graph = normalizeSource(JSON.parse(readFileSync(resolve(__dirname, '../../
 const sharedExamplePhone = '+12025550142';
 describe('Read-only HTTP API', () => {
   let app: INestApplication;
+  const originalReadToken = process.env.API_READ_TOKEN;
   beforeAll(async () => {
+    delete process.env.API_READ_TOKEN;
     const module = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(PrismaService).useValue({ $queryRaw: async () => [{ ok: 1 }] })
       .overrideProvider(FamilyService).useValue({
@@ -36,7 +38,11 @@ describe('Read-only HTTP API', () => {
     setupApp(app);
     await app.init();
   });
-  afterAll(async () => { delete process.env.API_READ_TOKEN; await app.close(); });
+  afterAll(async () => {
+    if (originalReadToken === undefined) delete process.env.API_READ_TOKEN;
+    else process.env.API_READ_TOKEN = originalReadToken;
+    await app.close();
+  });
 
   describe('public app share links', () => {
     const playStoreUrl = 'https://play.google.com/store/apps/details?id=com.silsilah';
@@ -151,18 +157,16 @@ describe('Read-only HTTP API', () => {
     await request(app.getHttpServer()).patch('/api/v1/admin/members/example')
       .send({ domicileCity: 'Kota Bandung' }).expect(404);
   });
-  test('phone endpoint requires the family key and never allows caching', async () => {
+  test('old clients without a personal session are blocked even with the family key', async () => {
     process.env.API_READ_TOKEN = 'test-family-key-12345678901234567890';
     try {
       await request(app.getHttpServer()).get('/api/v1/members/example-shared/phone').expect(401);
       await request(app.getHttpServer()).get('/api/v1/members/example-shared/phone')
         .set('x-family-key', process.env.API_READ_TOKEN)
-        .expect('Cache-Control', 'private, no-store')
-        .expect(200, { phoneNumber: sharedExamplePhone });
-      await request(app.getHttpServer()).get('/api/v1/members/example-private/phone')
+        .expect(401);
+      await request(app.getHttpServer()).get('/api/v1/tree')
         .set('x-family-key', process.env.API_READ_TOKEN)
-        .expect('Cache-Control', 'private, no-store')
-        .expect(200, { phoneNumber: null });
+        .expect(200);
     } finally {
       delete process.env.API_READ_TOKEN;
     }

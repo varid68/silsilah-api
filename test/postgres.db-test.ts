@@ -91,20 +91,29 @@ describe('Real PostgreSQL import + read-only Prisma + Nest HTTP', () => {
     expect(unknown.body.groups.map((g: { children: unknown[] }) => g.children.length)).toEqual([0, 0, 4]);
     expect(unknown.body.groups[2].partners).toHaveLength(1);
   });
-  test('database runtime credentials cannot write, independent of HTTP routing', async () => {
+  test('runtime credentials cannot write genealogy or change which accounts are enabled', async () => {
     const runtime = new PrismaClient();
     try {
       await expect(runtime.$executeRawUnsafe('UPDATE "Person" SET name = name WHERE false')).rejects.toThrow();
+      await expect(runtime.$executeRaw`UPDATE silsilah_auth.contact_account SET enabled = true WHERE false`).rejects.toThrow();
     } finally { await runtime.$disconnect(); }
   });
   test('member phone respects opt-in changes without leaking into tree or member payloads', async () => {
     const personId = data().graph.people.find(p => p.role === 'MEMBER')!.id;
     const phoneNumber = '+12025550142';
     const path = `/api/v1/members/${encodeURIComponent(personId)}`;
+    const token = 'a'.repeat(64);
+    const bearer = `Bearer ${token}`;
+    const userId = '00000000-0000-4000-8000-000000000001';
+    await admin.$executeRaw`INSERT INTO silsilah_auth.contact_account (username, user_id, email)
+      VALUES ('keluarga-1', ${userId}::uuid, 'family@example.com')`;
+    await admin.$executeRaw`INSERT INTO silsilah_auth.contact_session (token_hash, user_id, expires_at)
+      VALUES (${createHash('sha256').update(token).digest('hex')}, ${userId}::uuid, now() + interval '1 day')`;
+    const getPhone = () => request(app.getHttpServer()).get(`${path}/phone`).set('Authorization', bearer);
     await admin.personPrivateContact.create({ data: { personId, phoneNumber } });
-    await request(app.getHttpServer()).get(`${path}/phone`).expect(200, { phoneNumber: null });
+    await getPhone().expect('Cache-Control', 'private, no-store').expect(200, { phoneNumber: null });
     await admin.personPrivateContact.update({ where: { personId }, data: { phoneShared: true } });
-    await request(app.getHttpServer()).get(`${path}/phone`).expect(200, { phoneNumber });
+    await getPhone().expect(200, { phoneNumber });
     for (const endpoint of [path, '/api/v1/tree', '/api/v1/members']) {
       const response = await request(app.getHttpServer()).get(endpoint).expect(200);
       expect(response.text).not.toContain('phoneNumber');
@@ -117,10 +126,46 @@ describe('Real PostgreSQL import + read-only Prisma + Nest HTTP', () => {
       await runtime.$disconnect();
     }
     await admin.person.update({ where: { id: personId }, data: { active: false } });
-    await request(app.getHttpServer()).get(`${path}/phone`).expect(200, { phoneNumber: null });
+    await getPhone().expect(200, { phoneNumber: null });
     await admin.person.update({ where: { id: personId }, data: { active: true } });
     await admin.personPrivateContact.update({ where: { personId }, data: { phoneShared: false } });
-    await request(app.getHttpServer()).get(`${path}/phone`).expect(200, { phoneNumber: null });
+    await getPhone().expect(200, { phoneNumber: null });
+    await admin.$executeRaw`UPDATE silsilah_auth.contact_account SET enabled = false WHERE user_id = ${userId}::uuid`;
+    await getPhone().expect(401);
+    await admin.$executeRaw`UPDATE silsilah_auth.contact_account SET enabled = true WHERE user_id = ${userId}::uuid`;
+    await admin.$executeRaw`UPDATE silsilah_auth.contact_session SET expires_at = now() - interval '1 minute' WHERE user_id = ${userId}::uuid`;
+    await getPhone().expect(401);
+    await request(app.getHttpServer()).post('/api/v1/auth/session').set('Authorization', bearer).expect(401);
+  });
+  test('issues a hashed, sliding session for a provisioned Supabase identity and revokes it on logout', async () => {
+    const userId = '00000000-0000-4000-8000-000000000002';
+    await admin.$executeRaw`INSERT INTO silsilah_auth.contact_account (username, user_id, email)
+      VALUES ('keluarga-2', ${userId}::uuid, 'family-two@example.com')`;
+    jest.replaceProperty(process, 'env', { ...process.env,
+      CONTACT_SUPABASE_URL: 'https://auth.example.com', CONTACT_SUPABASE_PUBLISHABLE_KEY: 'test-publishable-key',
+    });
+    const upstream = jest.spyOn(global, 'fetch').mockResolvedValueOnce(new Response(null, { status: 400 }))
+      .mockResolvedValueOnce(Response.json({ user: { id: userId }, access_token: 'not-returned-by-api' }));
+    try {
+      const login = (username: string) => request(app.getHttpServer()).post('/api/v1/auth/login')
+        .send({ username, password: 'example-password' });
+      await login('unknown-user').expect(401);
+      expect(upstream).not.toHaveBeenCalled();
+      await login('keluarga-2').expect(401);
+      const { body } = await login(' KELUARGA-2 ').expect('Cache-Control', 'private, no-store').expect(200);
+      expect(body).toEqual({ token: expect.stringMatching(/^[0-9a-f]{64}$/), expiresAt: expect.any(String) });
+      const [row] = await admin.$queryRaw<{ token_hash: string }[]>`SELECT token_hash FROM silsilah_auth.contact_session WHERE user_id = ${userId}::uuid`;
+      expect(row.token_hash).toBe(createHash('sha256').update(body.token).digest('hex'));
+      const bearer = `Bearer ${body.token}`;
+      await admin.$executeRaw`UPDATE silsilah_auth.contact_session SET expires_at = now() + interval '1 day' WHERE user_id = ${userId}::uuid`;
+      const before = await request(app.getHttpServer()).get('/api/v1/auth/session').set('Authorization', bearer).expect(200);
+      const refreshed = await request(app.getHttpServer()).post('/api/v1/auth/session').set('Authorization', bearer).expect(200);
+      expect(Date.parse(refreshed.body.expiresAt) - Date.parse(before.body.expiresAt)).toBeGreaterThan(28 * 86400_000);
+      await request(app.getHttpServer()).post('/api/v1/auth/logout').set('Authorization', bearer).expect(204);
+      await request(app.getHttpServer()).get('/api/v1/auth/session').set('Authorization', bearer).expect(401);
+    } finally {
+      jest.restoreAllMocks();
+    }
   });
   test('a corrected source preserves identity, archives removed rows, and retains manual additions', async () => {
     const inafah = data().graph.people.find(p => p.name === 'Inafah')!;

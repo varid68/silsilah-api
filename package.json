@@ -13,6 +13,7 @@
     "db:generate": "prisma generate --schema=prisma/schema.prisma",
     "db:migrate": "prisma migrate deploy",
     "db:studio": "prisma studio",
+    "accounts:provision": "tsx scripts/provision-contact-accounts.ts",
     "data:import": "tsx scripts/import-family.ts",
     "dev:local": "tsx scripts/dev-local.ts",
     "test:integration": "tsx scripts/run-db-tests.ts"
