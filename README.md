@@ -101,3 +101,26 @@ Menyiapkan:
 3. Jalankan `npm run db:migrate` dengan `DIRECT_URL` admin sebelum deploy. Jangan
    menambahkan `silsilah_memory` ke exposed schemas.
 
+### Worker wajah (`face-worker/`)
+
+Berjalan di VPS, bukan di Vercel. Tiap menit ia mengambil foto baru dari R2, mencari
+wajah dengan InsightFace `buffalo_l`, mengelompokkan yang mirip, lalu menyimpan hasil ke
+`silsilah_memory.face` dan potongan wajah ke `faces/<id>.jpg`. Tidak membuka port.
+
+Model itu hanya boleh dipakai untuk aplikasi keluarga non-profit ini (izin InsightFace).
+
+1. Jalankan migrasi, lalu di SQL editor Supabase beri worker kata sandi:
+   `ALTER ROLE silsilah_face_worker LOGIN PASSWORD '...';`
+2. Di VPS (sudah ada Docker), salin folder `face-worker/`, salin `.env.example` menjadi
+   `.env`, dan isi di server itu. Pakai token R2 tersendiri.
+3. Bangun dan jalankan:
+
+   ```sh
+   docker build -t silsilah-face-worker .
+   docker run -d --name face-worker --restart unless-stopped --env-file .env \
+     --log-opt max-size=10m --log-opt max-file=3 silsilah-face-worker
+   ```
+
+Foto yang gagal tiga kali dilewati (`face_attempts`). Menghapus baris foto ikut menghapus
+baris wajahnya, tetapi file `faces/<id>.jpg` harus dibuang sendiri dari R2.
+
