@@ -105,7 +105,8 @@ membacanya lewat URL bertanda tangan, bukan lewat API.
 | `GET /memories/photos?cursor=` | Terbaru dulu, 60 per halaman, beserta `canManage` |
 | `DELETE /memories/photos/:id` | Hanya akun pengelola. Menghapus permanen file di R2 (foto, thumbnail, wajah) dan barisnya |
 | `GET /memories/photos?faceId=` | Hanya foto orang itu |
-| `GET /memories/faces` | Satu baris per orang: `{id,memberId,photoCount,avatarUrl}`, maksimal 300, beserta `canManage` |
+| `GET /memories/photos/:id/faces` | `{searching, faces}`: wajah di satu foto, kiri ke kanan, dengan `box` (bagian dari lebar/tinggi foto) dan `faceId` orangnya |
+| `GET /memories/faces` | Satu baris per orang: `{id,memberId,photoCount,avatarUrl}`, maksimal 300, beserta `canManage`. `?id=` mengambil satu orang saja |
 | `POST /memories/faces/:id/name` | Hanya akun pengelola. `{memberId}` (atau `null` untuk menghapus nama) → `{id}` |
 
 Kirim file dengan `PUT`, `Content-Type: image/jpeg`, berukuran persis seperti yang

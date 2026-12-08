@@ -48,6 +48,18 @@ describe('Memori photos with the real runtime database role', () => {
         VALUES (${createHash('sha256').update(token).digest('hex')}, ${userId}::uuid, now() + interval '1 day')`;
     }
 
+    // A family member that faces can be named after.
+    await admin.dataset.create({
+      data: { id: 'memori-test', title: 'Memori', notes: '', checksum: '', rootUnionId: '', source: {} },
+    });
+    await admin.person.create({
+      data: {
+        id: 'memori-member', datasetId: 'memori-test', name: 'Anggota Uji', searchName: 'anggota uji',
+        generation: 1, role: 'MEMBER', sourcePath: '', annotations: [], source: {},
+      },
+    });
+
+
     const module = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(PhotoStorageService).useValue({
         uploadUrl: async (key: string) => `https://storage.example.test/upload/${key}`,
@@ -165,15 +177,7 @@ describe('Memori photos with the real runtime database role', () => {
 
     const { groupId: first } = await addFace(beach);
     const { groupId: second } = await addFace(wedding);
-    await admin.dataset.create({
-      data: { id: 'memori-test', title: 'Memori', notes: '', checksum: '', rootUnionId: '', source: {} },
-    });
-    const member = await admin.person.create({
-      data: {
-        id: 'memori-member', datasetId: 'memori-test', name: 'Anggota Uji', searchName: 'anggota uji',
-        generation: 1, role: 'MEMBER', sourcePath: '', annotations: [], source: {},
-      },
-    });
+    const member = { id: 'memori-member' };
 
     const faces = async () =>
       (await server().get('/api/v1/memories/faces').set(as(tokens.manager)).expect(200)).body.faces;
@@ -203,6 +207,49 @@ describe('Memori photos with the real runtime database role', () => {
     await name(randomUUID(), member.id).expect(404);
     await server().post(`/api/v1/memories/faces/${first}/name`).set(as(tokens.manager)).send({}).expect(400);
     await server().get('/api/v1/memories/faces').expect(401);
+  });
+
+  test('lists who is in a photo, left to right, under the person they belong to', async () => {
+    const [crowd, other] = [await upload(tokens.uploader), await upload(tokens.uploader)];
+    await complete(tokens.uploader, crowd).expect(204);
+    await complete(tokens.uploader, other).expect(204);
+    const photoFaces = async (id: string) =>
+      (await server().get(`/api/v1/memories/photos/${id}/faces`).set(as(tokens.uploader)).expect(200)).body;
+
+    expect(await photoFaces(crowd)).toEqual({ searching: true, faces: [] });
+
+    const elsewhere = await addFace(other);
+    const left = await addFace(crowd);
+    const right = await addFace(crowd);
+    await admin.$executeRaw`UPDATE silsilah_memory.face SET box_x = 0.7 WHERE id = ${right.faceId}::uuid`;
+    await admin.$executeRaw`UPDATE silsilah_memory.photo SET faces_processed_at = now() WHERE id = ${crowd}::uuid`;
+    // The same person found in two groups, then named: both belong to the older one.
+    await admin.$executeRaw`
+      UPDATE silsilah_memory.face_group SET member_id = 'memori-member'
+      WHERE id IN (${elsewhere.groupId}::uuid, ${right.groupId}::uuid)`;
+
+    const { searching, faces } = await photoFaces(crowd);
+    expect(searching).toBe(false);
+    expect(faces.map((face: { id: string }) => face.id)).toEqual([left.faceId, right.faceId]);
+    expect(faces[0]).toEqual(expect.objectContaining({
+      faceId: left.groupId,
+      memberId: null,
+      avatarUrl: `https://storage.example.test/faces/${left.faceId}.jpg`,
+    }));
+    expect(faces[1]).toEqual(expect.objectContaining({ faceId: elsewhere.groupId, memberId: 'memori-member' }));
+    expect(faces[1].box.x).toBeCloseTo(0.7);
+
+    // One person on their own, found by any of their groups.
+    const person = async (id: string) =>
+      (await server().get(`/api/v1/memories/faces?id=${id}`).set(as(tokens.uploader)).expect(200)).body.faces;
+    expect(await person(right.groupId)).toEqual([
+      expect.objectContaining({ id: elsewhere.groupId, memberId: 'memori-member', photoCount: 2 }),
+    ]);
+    expect(await person(left.groupId)).toEqual([expect.objectContaining({ id: left.groupId, photoCount: 1 })]);
+    expect(await person(randomUUID())).toEqual([]);
+
+    await server().get(`/api/v1/memories/photos/${randomUUID()}/faces`).set(as(tokens.uploader)).expect(404);
+    await server().get(`/api/v1/memories/photos/${crowd}/faces`).expect(401);
   });
 
   test('rejects requests without a session and files that are too large', async () => {

@@ -32,6 +32,11 @@ class PhotoListDto {
   faceId?: string;
 }
 
+class FaceListDto {
+  @IsOptional() @IsUUID()
+  id?: string;
+}
+
 class FaceNameDto {
   // `null` removes the name.
   @ValidateIf((body: FaceNameDto) => body.memberId !== null)
@@ -65,11 +70,18 @@ export class MemoriesController {
     await this.memories.completeUpload(userId, id);
   }
 
+  @Get('photos/:id/faces')
+  @Header('Cache-Control', 'private, no-store')
+  async photoFaces(@Param('id', ParseUUIDPipe) id: string, @Headers('authorization') authorization?: string) {
+    await this.auth.account(authorization);
+    return this.memories.photoFaces(id);
+  }
+
   @Get('faces')
   @Header('Cache-Control', 'private, no-store')
-  async faces(@Headers('authorization') authorization?: string) {
+  async faces(@Query() query: FaceListDto, @Headers('authorization') authorization?: string) {
     const { canManage } = await this.auth.account(authorization);
-    return { ...await this.memories.faces(), canManage };
+    return { ...await this.memories.faces(query.id), canManage };
   }
 
   @Post('faces/:id/name')

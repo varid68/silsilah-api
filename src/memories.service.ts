@@ -6,6 +6,8 @@ import { PrismaService } from './prisma.service';
 const pageSize = 60;
 // Named faces come first, so only rarely seen unnamed ones fall off.
 const faceLimit = 300;
+// The face worker gives up on a photo after this many tries.
+const faceAttempts = 3;
 const photoKey = (id: string) => `photos/${id}.jpg`;
 const thumbnailKey = (id: string) => `thumbnails/${id}.jpg`;
 const faceKey = (id: string) => `faces/${id}.jpg`;
@@ -16,6 +18,10 @@ export type NewPhoto = { width: number; height: number; size: number; thumbnailS
 type PhotoRow = { id: string; width: number; height: number; created_at: Date };
 type SizeRow = { byte_size: number; thumbnail_byte_size: number };
 type FaceRow = { id: string; member_id: string | null; photo_count: number; avatar_face_id: string };
+type PhotoFaceRow = {
+  id: string; person_id: string; member_id: string | null;
+  box_x: number; box_y: number; box_width: number; box_height: number;
+};
 
 @Injectable()
 export class MemoriesService {
@@ -87,8 +93,44 @@ export class MemoriesService {
     return { photos, nextCursor: rows.length > pageSize ? page[page.length - 1].id : null };
   }
 
-  /** One entry per person: groups named after the same member are shown together. */
-  async faces() {
+  /**
+   * Who is in one photo, from left to right. `faceId` is the id under which that
+   * person is listed by `faces`; the box holds shares of the photo's size.
+   */
+  async photoFaces(photoId: string) {
+    const [photo] = await this.db.$queryRaw<{ searching: boolean }[]>`
+      SELECT faces_processed_at IS NULL AND face_attempts < ${faceAttempts}::int AS searching
+      FROM silsilah_memory.photo
+      WHERE id = ${photoId}::uuid AND uploaded_at IS NOT NULL AND deleted_at IS NULL`;
+    if (!photo) throw photoNotFound();
+
+    const rows = await this.db.$queryRaw<PhotoFaceRow[]>`
+      SELECT face.id, face.box_x, face.box_y, face.box_width, face.box_height, face_group.member_id,
+        COALESCE((
+          SELECT same.id FROM silsilah_memory.face_group AS same
+          WHERE same.member_id = face_group.member_id
+          ORDER BY same.created_at, same.id LIMIT 1), face_group.id) AS person_id
+      FROM silsilah_memory.face
+      JOIN silsilah_memory.face_group ON face_group.id = face.group_id
+      WHERE face.photo_id = ${photoId}::uuid
+      ORDER BY face.box_x, face.box_y`;
+
+    const faces = await Promise.all(rows.map(async row => ({
+      id: row.id,
+      faceId: row.person_id,
+      memberId: row.member_id,
+      box: { x: row.box_x, y: row.box_y, width: row.box_width, height: row.box_height },
+      avatarUrl: await this.storage.readUrl(faceKey(row.id)),
+    })));
+    return { searching: photo.searching, faces };
+  }
+
+  /**
+   * One entry per person: groups named after the same member are shown together.
+   * With a face id, only that person, also when outside the limit of the list.
+   */
+  async faces(faceId?: string) {
+    const only = faceId ?? null;
     const rows = await this.db.$queryRaw<FaceRow[]>`
       SELECT
         (array_agg(face_group.id ORDER BY face_group.created_at, face_group.id))[1] AS id,
@@ -101,6 +143,8 @@ export class MemoriesService {
       JOIN silsilah_memory.face_group ON face_group.id = face.group_id
       JOIN silsilah_memory.photo ON photo.id = face.photo_id
       WHERE photo.uploaded_at IS NOT NULL AND photo.deleted_at IS NULL
+        AND (${only}::uuid IS NULL OR face_group.id = ${only}::uuid OR face_group.member_id =
+          (SELECT member_id FROM silsilah_memory.face_group WHERE id = ${only}::uuid))
       GROUP BY COALESCE(face_group.member_id, face_group.id::text), face_group.member_id
       ORDER BY (face_group.member_id IS NULL), photo_count DESC, id
       LIMIT ${faceLimit}`;
