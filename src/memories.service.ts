@@ -13,7 +13,7 @@ const photoNotFound = () => new NotFoundException('Foto tidak ditemukan.');
 
 export type NewPhoto = { width: number; height: number; size: number; thumbnailSize: number };
 
-type PhotoRow = { id: string; uploaded_by: string; width: number; height: number; created_at: Date };
+type PhotoRow = { id: string; width: number; height: number; created_at: Date };
 type SizeRow = { byte_size: number; thumbnail_byte_size: number };
 type FaceRow = { id: string; member_id: string | null; photo_count: number; avatar_face_id: string };
 
@@ -58,11 +58,11 @@ export class MemoriesService {
    * Newest first. The cursor is the id of the last photo of the previous page.
    * With a face id, only the photos of that person.
    */
-  async list(userId: string, cursor?: string, faceId?: string) {
+  async list(cursor?: string, faceId?: string) {
     const after = cursor ?? null;
     const face = faceId ?? null;
     const rows = await this.db.$queryRaw<PhotoRow[]>`
-      SELECT id, uploaded_by, width, height, created_at FROM silsilah_memory.photo
+      SELECT id, width, height, created_at FROM silsilah_memory.photo
       WHERE uploaded_at IS NOT NULL AND deleted_at IS NULL
         AND (${after}::uuid IS NULL OR (created_at, id) <
           (SELECT created_at, id FROM silsilah_memory.photo WHERE id = ${after}::uuid))
@@ -83,7 +83,6 @@ export class MemoriesService {
       createdAt: row.created_at.toISOString(),
       url: await this.storage.readUrl(photoKey(row.id)),
       thumbnailUrl: await this.storage.readUrl(thumbnailKey(row.id)),
-      canDelete: row.uploaded_by === userId,
     })));
     return { photos, nextCursor: rows.length > pageSize ? page[page.length - 1].id : null };
   }
@@ -140,11 +139,27 @@ export class MemoriesService {
     return { id: listed.id };
   }
 
-  /** Only the account that uploaded a photo may remove it. The files are kept for now. */
-  async remove(userId: string, id: string) {
-    const removed = await this.db.$executeRaw`
-      UPDATE silsilah_memory.photo SET deleted_at = now()
-      WHERE id = ${id}::uuid AND uploaded_by = ${userId}::uuid AND deleted_at IS NULL`;
-    if (!removed) throw photoNotFound();
+  /** Deletes a photo for good: its files, its face pictures and its rows. */
+  async remove(id: string) {
+    await this.db.$transaction(async transaction => {
+      // The lock waits for the face worker if it is still busy with this photo.
+      const [photo] = await transaction.$queryRaw<{ id: string }[]>`
+        SELECT id FROM silsilah_memory.photo WHERE id = ${id}::uuid FOR UPDATE`;
+      if (!photo) throw photoNotFound();
+
+      const faces = await transaction.$queryRaw<{ id: string; group_id: string }[]>`
+        SELECT id, group_id FROM silsilah_memory.face WHERE photo_id = ${id}::uuid`;
+      // Files first: if this fails, the rows stay and the photo can be deleted again.
+      await this.storage.remove([photoKey(id), thumbnailKey(id), ...faces.map(face => faceKey(face.id))]);
+
+      // Its face rows are deleted with it.
+      await transaction.$executeRaw`DELETE FROM silsilah_memory.photo WHERE id = ${id}::uuid`;
+      // Groups that had no face outside this photo are now empty.
+      const groupIds = faces.map(face => face.group_id);
+      await transaction.$executeRaw`
+        DELETE FROM silsilah_memory.face_group
+        WHERE id = ANY(${groupIds}::uuid[])
+          AND NOT EXISTS (SELECT 1 FROM silsilah_memory.face WHERE face.group_id = face_group.id)`;
+    }, { timeout: 20_000 });
   }
 }

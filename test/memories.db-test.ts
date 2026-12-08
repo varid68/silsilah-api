@@ -8,7 +8,8 @@ import { AppModule } from '../src/app.module';
 import { PhotoStorageService } from '../src/photo-storage.service';
 import { setupApp } from '../src/setup';
 
-const tokens = { uploader: 'a'.repeat(64), other: 'b'.repeat(64) };
+// Like keluarga-1 and keluarga-2: only the manager may delete photos and name faces.
+const tokens = { uploader: 'a'.repeat(64), manager: 'b'.repeat(64) };
 const newPhoto = { width: 2048, height: 1536, size: 500_000, thumbnailSize: 20_000 };
 const storedFiles = new Map<string, number>();
 
@@ -40,8 +41,8 @@ describe('Memori photos with the real runtime database role', () => {
     for (const [name, token] of Object.entries(tokens)) {
       const userId = randomUUID();
       await admin.$executeRaw`
-        INSERT INTO silsilah_auth.contact_account (username, user_id, email)
-        VALUES (${`memori-${name}`}, ${userId}::uuid, ${`${name}@example.test`})`;
+        INSERT INTO silsilah_auth.contact_account (username, user_id, email, can_manage)
+        VALUES (${`memori-${name}`}, ${userId}::uuid, ${`${name}@example.test`}, ${name === 'manager'})`;
       await admin.$executeRaw`
         INSERT INTO silsilah_auth.contact_session (token_hash, user_id, expires_at)
         VALUES (${createHash('sha256').update(token).digest('hex')}, ${userId}::uuid, now() + interval '1 day')`;
@@ -52,6 +53,7 @@ describe('Memori photos with the real runtime database role', () => {
         uploadUrl: async (key: string) => `https://storage.example.test/upload/${key}`,
         readUrl: async (key: string) => `https://storage.example.test/${key}`,
         size: async (key: string) => storedFiles.get(key),
+        remove: async (keys: string[]) => keys.forEach(key => storedFiles.delete(key)),
       })
       .compile();
     app = module.createNestApplication();
@@ -76,7 +78,7 @@ describe('Memori photos with the real runtime database role', () => {
 
     storedFiles.set(`photos/${body.id}.jpg`, newPhoto.size);
     storedFiles.set(`thumbnails/${body.id}.jpg`, newPhoto.thumbnailSize);
-    await complete(tokens.other, body.id).expect(404);
+    await complete(tokens.manager, body.id).expect(404);
     await complete(tokens.uploader, body.id).expect(204);
 
     const { photos, nextCursor } = await list(tokens.uploader);
@@ -87,23 +89,59 @@ describe('Memori photos with the real runtime database role', () => {
       height: 1536,
       url: `https://storage.example.test/photos/${body.id}.jpg`,
       thumbnailUrl: `https://storage.example.test/thumbnails/${body.id}.jpg`,
-      canDelete: true,
     })]);
   });
 
-  test('only the uploader can remove a photo, and the row is kept', async () => {
-    const id = await upload(tokens.uploader);
+  /** What the face worker writes for one face, in a new group unless one is given. */
+  async function addFace(photoId: string, groupId?: string) {
+    const faceId = randomUUID();
+    let group = groupId;
+    if (!group) {
+      const [created] = await admin.$queryRaw<{ id: string }[]>`
+        INSERT INTO silsilah_memory.face_group DEFAULT VALUES RETURNING id`;
+      group = created.id;
+    }
+    await admin.$executeRaw`
+      INSERT INTO silsilah_memory.face
+        (id, photo_id, group_id, box_x, box_y, box_width, box_height, detection_score, model, embedding)
+      VALUES (${faceId}::uuid, ${photoId}::uuid, ${group}::uuid, 0.1, 0.1, 0.2, 0.2, 0.9, 'test', ARRAY[1]::real[])`;
+    storedFiles.set(`faces/${faceId}.jpg`, 1);
+    return { faceId, groupId: group };
+  }
+
+  const rowCount = async (table: 'photo' | 'face' | 'face_group', id: string) => {
+    const [{ count }] = await admin.$queryRawUnsafe<{ count: bigint }[]>(
+      `SELECT count(*) FROM silsilah_memory.${table} WHERE id = $1::uuid`, id);
+    return Number(count);
+  };
+
+  test('only a managing account can delete, and it deletes the files and rows for good', async () => {
+    const [id, kept] = [await upload(tokens.uploader), await upload(tokens.uploader)];
     await complete(tokens.uploader, id).expect(204);
+    await complete(tokens.uploader, kept).expect(204);
+    const alone = await addFace(id);
+    const shared = await addFace(id);
+    const elsewhere = await addFace(kept, shared.groupId);
 
-    const seenByOther = (await list(tokens.other)).photos.find((photo: { id: string }) => photo.id === id);
-    expect(seenByOther.canDelete).toBe(false);
-    await server().delete(`/api/v1/memories/photos/${id}`).set(as(tokens.other)).expect(404);
-    await server().delete(`/api/v1/memories/photos/${id}`).set(as(tokens.uploader)).expect(204);
+    expect((await list(tokens.uploader)).canManage).toBe(false);
+    expect((await list(tokens.manager)).canManage).toBe(true);
+    await server().delete(`/api/v1/memories/photos/${id}`).set(as(tokens.uploader)).expect(403);
+    expect(storedFiles.has(`photos/${id}.jpg`)).toBe(true);
+    await server().delete(`/api/v1/memories/photos/${id}`).set(as(tokens.manager)).expect(204);
+    await server().delete(`/api/v1/memories/photos/${id}`).set(as(tokens.manager)).expect(404);
 
-    expect((await list(tokens.uploader)).photos.map((photo: { id: string }) => photo.id)).not.toContain(id);
-    const [{ count }] = await admin.$queryRaw<{ count: bigint }[]>`
-      SELECT count(*) FROM silsilah_memory.photo WHERE id = ${id}::uuid AND deleted_at IS NOT NULL`;
-    expect(Number(count)).toBe(1);
+    for (const key of [`photos/${id}.jpg`, `thumbnails/${id}.jpg`, `faces/${alone.faceId}.jpg`, `faces/${shared.faceId}.jpg`]) {
+      expect(storedFiles.has(key)).toBe(false);
+    }
+    expect(await rowCount('photo', id)).toBe(0);
+    expect(await rowCount('face', alone.faceId)).toBe(0);
+    expect(await rowCount('face_group', alone.groupId)).toBe(0);
+    // The person also seen in another photo stays.
+    expect(await rowCount('face_group', shared.groupId)).toBe(1);
+    expect(storedFiles.has(`faces/${elsewhere.faceId}.jpg`)).toBe(true);
+    expect(storedFiles.has(`photos/${kept}.jpg`)).toBe(true);
+
+    await server().delete(`/api/v1/memories/photos/${kept}`).set(as(tokens.manager)).expect(204);
   });
 
   test('pages through the gallery newest first without repeating photos', async () => {
@@ -125,18 +163,8 @@ describe('Memori photos with the real runtime database role', () => {
     await complete(tokens.uploader, beach).expect(204);
     await complete(tokens.uploader, wedding).expect(204);
 
-    /** What the face worker writes: one group per look, one face per photo. */
-    const addFace = async (photoId: string) => {
-      const [group] = await admin.$queryRaw<{ id: string }[]>`
-        INSERT INTO silsilah_memory.face_group DEFAULT VALUES RETURNING id`;
-      await admin.$executeRaw`
-        INSERT INTO silsilah_memory.face
-          (id, photo_id, group_id, box_x, box_y, box_width, box_height, detection_score, model, embedding)
-        VALUES (${randomUUID()}::uuid, ${photoId}::uuid, ${group.id}::uuid, 0.1, 0.1, 0.2, 0.2, 0.9, 'test', ARRAY[1]::real[])`;
-      return group.id;
-    };
-    const first = await addFace(beach);
-    const second = await addFace(wedding);
+    const { groupId: first } = await addFace(beach);
+    const { groupId: second } = await addFace(wedding);
     await admin.dataset.create({
       data: { id: 'memori-test', title: 'Memori', notes: '', checksum: '', rootUnionId: '', source: {} },
     });
@@ -148,11 +176,11 @@ describe('Memori photos with the real runtime database role', () => {
     });
 
     const faces = async () =>
-      (await server().get('/api/v1/memories/faces').set(as(tokens.other)).expect(200)).body.faces;
+      (await server().get('/api/v1/memories/faces').set(as(tokens.manager)).expect(200)).body.faces;
     const name = (faceId: string, memberId: string | null) =>
-      server().post(`/api/v1/memories/faces/${faceId}/name`).set(as(tokens.other)).send({ memberId });
+      server().post(`/api/v1/memories/faces/${faceId}/name`).set(as(tokens.manager)).send({ memberId });
     const photoIds = async (faceId: string) =>
-      (await list(tokens.other, `?faceId=${faceId}`)).photos.map((photo: { id: string }) => photo.id).sort();
+      (await list(tokens.manager, `?faceId=${faceId}`)).photos.map((photo: { id: string }) => photo.id).sort();
 
     expect(await faces()).toHaveLength(2);
     expect(await photoIds(first)).toEqual([beach]);
@@ -166,9 +194,14 @@ describe('Memori photos with the real runtime database role', () => {
     await name(first, null).expect(200, { id: first });
     expect((await faces()).map((face: { memberId: string | null }) => face.memberId)).toEqual([null, null]);
 
+    await server().post(`/api/v1/memories/faces/${first}/name`).set(as(tokens.uploader))
+      .send({ memberId: member.id }).expect(403);
+    expect((await server().get('/api/v1/memories/faces').set(as(tokens.uploader)).expect(200)).body.canManage)
+      .toBe(false);
+
     await name(first, 'no-such-member').expect(404);
     await name(randomUUID(), member.id).expect(404);
-    await server().post(`/api/v1/memories/faces/${first}/name`).set(as(tokens.other)).send({}).expect(400);
+    await server().post(`/api/v1/memories/faces/${first}/name`).set(as(tokens.manager)).send({}).expect(400);
     await server().get('/api/v1/memories/faces').expect(401);
   });
 
@@ -179,11 +212,12 @@ describe('Memori photos with the real runtime database role', () => {
       .send({ ...newPhoto, size: 5_000_001 }).expect(400);
   });
 
-  test('the runtime role can neither delete rows nor rewrite who uploaded', async () => {
+  test('the runtime role can neither rewrite who uploaded nor change accounts', async () => {
     const runtime = new PrismaClient({ datasources: { db: { url: process.env.DATABASE_URL } } });
     try {
-      await expect(runtime.$executeRaw`DELETE FROM silsilah_memory.photo`).rejects.toThrow('permission denied');
       await expect(runtime.$executeRaw`UPDATE silsilah_memory.photo SET uploaded_by = ${randomUUID()}::uuid`)
+        .rejects.toThrow('permission denied');
+      await expect(runtime.$executeRaw`UPDATE silsilah_auth.contact_account SET can_manage = true`)
         .rejects.toThrow('permission denied');
     } finally {
       await runtime.$disconnect();

@@ -96,13 +96,15 @@ export class ContactAuthService {
     return { expiresAt: session.expires_at.toISOString() };
   }
 
-  /** The signed-in account, for features that record who did something. */
-  async userId(authorization?: string) {
+  /** The signed-in account, and whether it may delete photos and name faces. */
+  async account(authorization?: string) {
     await this.session(authorization);
-    const [session] = await this.db.$queryRaw<{ user_id: string }[]>`
-      SELECT user_id FROM silsilah_auth.contact_session WHERE token_hash = ${readToken(authorization)}`;
-    if (!session) throw invalidSession();
-    return session.user_id;
+    const [account] = await this.db.$queryRaw<{ user_id: string; can_manage: boolean }[]>`
+      SELECT account.user_id, account.can_manage FROM silsilah_auth.contact_session AS session
+      JOIN silsilah_auth.contact_account AS account USING (user_id)
+      WHERE session.token_hash = ${readToken(authorization)}`;
+    if (!account) throw invalidSession();
+    return { userId: account.user_id, canManage: account.can_manage };
   }
 
   async logout(authorization?: string) {

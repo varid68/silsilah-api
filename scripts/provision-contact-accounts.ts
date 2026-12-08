@@ -40,8 +40,10 @@ async function main() {
       const { id } = await response.json() as { id?: string };
       if (!id || !/^[a-f0-9-]{36}$/i.test(id)) throw new Error(`Cek akun ${username} di dashboard Supabase.`);
       try {
-        await db.$executeRaw`INSERT INTO silsilah_auth.contact_account (username, user_id, email)
-          VALUES (${username}, ${id}::uuid, ${email})`;
+        // Only the second account may delete photos and name faces.
+        const canManage = username === usernames[1];
+        await db.$executeRaw`INSERT INTO silsilah_auth.contact_account (username, user_id, email, can_manage)
+          VALUES (${username}, ${id}::uuid, ${email}, ${canManage})`;
       } catch {
         throw new Error(`Akun Auth ${username} dibuat tetapi belum terdaftar di database. Periksa dan hapus akun tersebut sebelum mengulang.`);
       }

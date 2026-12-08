@@ -1,4 +1,6 @@
-import { GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import {
+  DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client,
+} from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { Injectable, ServiceUnavailableException } from '@nestjs/common';
 
@@ -50,6 +52,12 @@ export class PhotoStorageService {
       signingDate: new Date(periodStart * 1000),
       expiresIn: 2 * readPeriodSeconds,
     });
+  }
+
+  /** Deletes files for good. A file that is already gone is not an error. */
+  async remove(keys: string[]) {
+    const { client, bucket } = this.storage();
+    await Promise.all(keys.map(key => client.send(new DeleteObjectCommand({ Bucket: bucket, Key: key }))));
   }
 
   /** Size of a stored file, or undefined when it was never uploaded. */

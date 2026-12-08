@@ -51,6 +51,9 @@ class Storage:
     def upload(self, key, data):
         self.client.put_object(Bucket=self.bucket, Key=key, Body=data, ContentType='image/jpeg')
 
+    def delete(self, key):
+        self.client.delete_object(Bucket=self.bucket, Key=key)
+
 
 def load_model():
     model = FaceAnalysis(
@@ -124,38 +127,57 @@ def process_photo(db, storage, model, photo_id, known_faces):
 
     faces = find_faces(model, image)
     new_faces = []
-    taken_groups = set()
-    with db.transaction():
-        for face in faces:
-            embedding = face.normed_embedding
-            group_id = find_group(embedding, known_faces, taken_groups)
-            if group_id is None:
-                group_id = db.execute(
-                    'INSERT INTO silsilah_memory.face_group DEFAULT VALUES RETURNING id',
-                ).fetchone()[0]
-            taken_groups.add(group_id)
-
-            face_id = uuid4()
-            storage.upload(f'faces/{face_id}.jpg', make_avatar(image, face.bbox))
+    uploaded_keys = []
+    try:
+        with db.transaction():
+            # Holds off a deletion until the faces are saved. A photo deleted meanwhile is skipped.
+            still_there = db.execute(
+                'SELECT 1 FROM silsilah_memory.photo WHERE id = %s FOR KEY SHARE',
+                (photo_id,),
+            ).fetchone()
+            if not still_there:
+                return 0
+            save_faces(db, storage, image, photo_id, faces, known_faces, new_faces, uploaded_keys)
             db.execute(
-                """
-                INSERT INTO silsilah_memory.face
-                    (id, photo_id, group_id, box_x, box_y, box_width, box_height,
-                     detection_score, model, embedding)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                """,
-                (face_id, photo_id, group_id, *box_shares(image, face.bbox),
-                 float(face.det_score), MODEL_NAME, embedding.tolist()),
+                'UPDATE silsilah_memory.photo SET faces_processed_at = now() WHERE id = %s',
+                (photo_id,),
             )
-            new_faces.append((group_id, embedding))
-
-        db.execute(
-            'UPDATE silsilah_memory.photo SET faces_processed_at = now() WHERE id = %s',
-            (photo_id,),
-        )
+    except Exception:
+        # Without their rows, these pictures could never be deleted later.
+        for key in uploaded_keys:
+            storage.delete(key)
+        raise
     # Remembered only after the faces are really saved.
     known_faces.extend(new_faces)
     return len(faces)
+
+
+def save_faces(db, storage, image, photo_id, faces, known_faces, new_faces, uploaded_keys):
+    taken_groups = set()
+    for face in faces:
+        embedding = face.normed_embedding
+        group_id = find_group(embedding, known_faces, taken_groups)
+        if group_id is None:
+            group_id = db.execute(
+                'INSERT INTO silsilah_memory.face_group DEFAULT VALUES RETURNING id',
+            ).fetchone()[0]
+        taken_groups.add(group_id)
+
+        face_id = uuid4()
+        key = f'faces/{face_id}.jpg'
+        storage.upload(key, make_avatar(image, face.bbox))
+        uploaded_keys.append(key)
+        db.execute(
+            """
+            INSERT INTO silsilah_memory.face
+                (id, photo_id, group_id, box_x, box_y, box_width, box_height,
+                 detection_score, model, embedding)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            """,
+            (face_id, photo_id, group_id, *box_shares(image, face.bbox),
+             float(face.det_score), MODEL_NAME, embedding.tolist()),
+        )
+        new_faces.append((group_id, embedding))
 
 
 def process_pending(db, storage, model):

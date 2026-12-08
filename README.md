@@ -32,7 +32,7 @@ anggota tetap berjalan. Tanpa izin berbagi, pengguna yang sudah masuk mendapat
 dan tidak di-cache.
 
 Aktifkan `PersonPrivateContact.phoneShared` hanya jika pemilik nomor menyetujui
-akses bagi pemegang akun akses. Kedua akun memiliki cakupan yang sama. Role
+akses bagi pemegang akun akses. Cakupan nomor HP kedua akun sama. Role
 runtime `silsilah_reader` hanya perlu `SELECT` pada view `SharedPersonPhone`,
 bukan tabel `PersonPrivateContact`.
 Jika nama role berbeda, atau role dibuat setelah migrasi, berikan `SELECT` pada
@@ -73,10 +73,26 @@ WHERE user_id = (SELECT user_id FROM silsilah_auth.contact_account WHERE usernam
 COMMIT;
 ```
 
-Sebelum mengaktifkan lagi akun yang bocor, ganti kata sandinya di Supabase Auth,
-lalu set `enabled = true`. Mengganti kata sandi saja tidak mencabut sesi kontak.
+Sebelum mengaktifkan lagi akun yang bocor, ganti kata sandinya, lalu set
+`enabled = true`.
+
+Untuk mengganti kata sandi, jalankan di terminal pribadi (memakai env admin yang
+sama dengan pembuatan akun):
+
+```bash
+npx tsx scripts/set-account-password.ts keluarga-2
+```
+
+Skrip menanyakan kata sandi baru tanpa menampilkannya dan mengakhiri semua sesi
+akun itu.
 
 ## Memori (foto keluarga)
+
+Ada dua peran akun, disimpan di `silsilah_auth.contact_account.can_manage`:
+
+- `keluarga-1`: melihat nomor HP dan foto, serta mengunggah foto.
+- `keluarga-2` (pengelola): semua itu, ditambah menghapus foto serta memberi dan
+  menghapus nama wajah.
 
 Semua endpoint `/api/v1/memories/*` membutuhkan kunci baca keluarga **dan** sesi akun
 akses. File disimpan di bucket Cloudflare R2 yang privat; aplikasi mengirim dan
@@ -86,11 +102,11 @@ membacanya lewat URL bertanda tangan, bukan lewat API.
 |---|---|
 | `POST /memories/photos` | `{width,height,size,thumbnailSize}` → `{id,uploadUrl,thumbnailUploadUrl}` |
 | `POST /memories/photos/:id/complete` | Tampilkan di galeri setelah kedua file terkirim |
-| `GET /memories/photos?cursor=` | Terbaru dulu, 60 per halaman |
-| `DELETE /memories/photos/:id` | Hanya akun pengunggah; baris ditandai, file belum dibuang |
+| `GET /memories/photos?cursor=` | Terbaru dulu, 60 per halaman, beserta `canManage` |
+| `DELETE /memories/photos/:id` | Hanya akun pengelola. Menghapus permanen file di R2 (foto, thumbnail, wajah) dan barisnya |
 | `GET /memories/photos?faceId=` | Hanya foto orang itu |
-| `GET /memories/faces` | Satu baris per orang: `{id,memberId,photoCount,avatarUrl}`, maksimal 300 |
-| `POST /memories/faces/:id/name` | `{memberId}` (atau `null` untuk menghapus nama) → `{id}` |
+| `GET /memories/faces` | Satu baris per orang: `{id,memberId,photoCount,avatarUrl}`, maksimal 300, beserta `canManage` |
+| `POST /memories/faces/:id/name` | Hanya akun pengelola. `{memberId}` (atau `null` untuk menghapus nama) → `{id}` |
 
 Kirim file dengan `PUT`, `Content-Type: image/jpeg`, berukuran persis seperti yang
 didaftarkan. URL unggah berlaku 5 menit.
@@ -124,6 +140,6 @@ Model itu hanya boleh dipakai untuk aplikasi keluarga non-profit ini (izin Insig
      --log-opt max-size=10m --log-opt max-file=3 silsilah-face-worker
    ```
 
-Foto yang gagal tiga kali dilewati (`face_attempts`). Menghapus baris foto ikut menghapus
-baris wajahnya, tetapi file `faces/<id>.jpg` harus dibuang sendiri dari R2.
+Foto yang gagal tiga kali dilewati (`face_attempts`). Hapus foto lewat API, bukan
+langsung di database: menghapus baris saja meninggalkan file di R2.
 

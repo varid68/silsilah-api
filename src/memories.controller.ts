@@ -1,5 +1,5 @@
 import {
-  Body, Controller, Delete, Get, Header, Headers, HttpCode, Param, ParseUUIDPipe, Post, Query,
+  Body, Controller, Delete, ForbiddenException, Get, Header, Headers, HttpCode, Param, ParseUUIDPipe, Post, Query,
 } from '@nestjs/common';
 import { IsInt, IsOptional, IsString, IsUUID, Length, Max, Min, ValidateIf } from 'class-validator';
 import { ContactAuthService } from './contact-auth.service';
@@ -47,29 +47,29 @@ export class MemoriesController {
   @Get('photos')
   @Header('Cache-Control', 'private, no-store')
   async list(@Query() query: PhotoListDto, @Headers('authorization') authorization?: string) {
-    const userId = await this.auth.userId(authorization);
-    return this.memories.list(userId, query.cursor, query.faceId);
+    const { canManage } = await this.auth.account(authorization);
+    return { ...await this.memories.list(query.cursor, query.faceId), canManage };
   }
 
   @Post('photos')
   @Header('Cache-Control', 'private, no-store')
   async create(@Body() body: NewPhotoDto, @Headers('authorization') authorization?: string) {
-    const userId = await this.auth.userId(authorization);
+    const { userId } = await this.auth.account(authorization);
     return this.memories.createUpload(userId, body);
   }
 
   @Post('photos/:id/complete')
   @HttpCode(204)
   async complete(@Param('id', ParseUUIDPipe) id: string, @Headers('authorization') authorization?: string) {
-    const userId = await this.auth.userId(authorization);
+    const { userId } = await this.auth.account(authorization);
     await this.memories.completeUpload(userId, id);
   }
 
   @Get('faces')
   @Header('Cache-Control', 'private, no-store')
   async faces(@Headers('authorization') authorization?: string) {
-    await this.auth.userId(authorization);
-    return this.memories.faces();
+    const { canManage } = await this.auth.account(authorization);
+    return { ...await this.memories.faces(), canManage };
   }
 
   @Post('faces/:id/name')
@@ -79,14 +79,19 @@ export class MemoriesController {
     @Body() body: FaceNameDto,
     @Headers('authorization') authorization?: string,
   ) {
-    await this.auth.userId(authorization);
+    await this.requireManager(authorization);
     return this.memories.nameFace(id, body.memberId);
   }
 
   @Delete('photos/:id')
   @HttpCode(204)
   async remove(@Param('id', ParseUUIDPipe) id: string, @Headers('authorization') authorization?: string) {
-    const userId = await this.auth.userId(authorization);
-    await this.memories.remove(userId, id);
+    await this.requireManager(authorization);
+    await this.memories.remove(id);
+  }
+
+  private async requireManager(authorization?: string) {
+    const { canManage } = await this.auth.account(authorization);
+    if (!canManage) throw new ForbiddenException('Akun ini tidak boleh mengubah foto atau nama wajah.');
   }
 }
