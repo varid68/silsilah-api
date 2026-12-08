@@ -61,6 +61,9 @@ describe('Memori photos with the real runtime database role', () => {
 
   afterAll(async () => {
     await admin.$executeRaw`DELETE FROM silsilah_memory.photo`;
+    await admin.$executeRaw`DELETE FROM silsilah_memory.face_group`;
+    await admin.person.deleteMany({ where: { datasetId: 'memori-test' } });
+    await admin.dataset.deleteMany({ where: { id: 'memori-test' } });
     await admin.$executeRaw`DELETE FROM silsilah_auth.contact_account WHERE username LIKE 'memori-%'`;
     await app?.close();
     await admin.$disconnect();
@@ -115,6 +118,58 @@ describe('Memori photos with the real runtime database role', () => {
     expect(second.nextCursor).toBeNull();
     expect(new Set(all.map(photo => photo.id)).size).toBe(all.length);
     expect(all.map(photo => photo.createdAt)).toEqual(all.map(photo => photo.createdAt).sort().reverse());
+  });
+
+  test('faces are listed per person, named from the family tree, and filter the gallery', async () => {
+    const [beach, wedding] = [await upload(tokens.uploader), await upload(tokens.uploader)];
+    await complete(tokens.uploader, beach).expect(204);
+    await complete(tokens.uploader, wedding).expect(204);
+
+    /** What the face worker writes: one group per look, one face per photo. */
+    const addFace = async (photoId: string) => {
+      const [group] = await admin.$queryRaw<{ id: string }[]>`
+        INSERT INTO silsilah_memory.face_group DEFAULT VALUES RETURNING id`;
+      await admin.$executeRaw`
+        INSERT INTO silsilah_memory.face
+          (id, photo_id, group_id, box_x, box_y, box_width, box_height, detection_score, model, embedding)
+        VALUES (${randomUUID()}::uuid, ${photoId}::uuid, ${group.id}::uuid, 0.1, 0.1, 0.2, 0.2, 0.9, 'test', ARRAY[1]::real[])`;
+      return group.id;
+    };
+    const first = await addFace(beach);
+    const second = await addFace(wedding);
+    await admin.dataset.create({
+      data: { id: 'memori-test', title: 'Memori', notes: '', checksum: '', rootUnionId: '', source: {} },
+    });
+    const member = await admin.person.create({
+      data: {
+        id: 'memori-member', datasetId: 'memori-test', name: 'Anggota Uji', searchName: 'anggota uji',
+        generation: 1, role: 'MEMBER', sourcePath: '', annotations: [], source: {},
+      },
+    });
+
+    const faces = async () =>
+      (await server().get('/api/v1/memories/faces').set(as(tokens.other)).expect(200)).body.faces;
+    const name = (faceId: string, memberId: string | null) =>
+      server().post(`/api/v1/memories/faces/${faceId}/name`).set(as(tokens.other)).send({ memberId });
+    const photoIds = async (faceId: string) =>
+      (await list(tokens.other, `?faceId=${faceId}`)).photos.map((photo: { id: string }) => photo.id).sort();
+
+    expect(await faces()).toHaveLength(2);
+    expect(await photoIds(first)).toEqual([beach]);
+
+    // Naming two looks after one member shows them as one person.
+    await name(first, member.id).expect(200, { id: first });
+    await name(second, member.id).expect(200, { id: first });
+    expect(await faces()).toEqual([expect.objectContaining({ id: first, memberId: member.id, photoCount: 2 })]);
+    expect(await photoIds(first)).toEqual([beach, wedding].sort());
+
+    await name(first, null).expect(200, { id: first });
+    expect((await faces()).map((face: { memberId: string | null }) => face.memberId)).toEqual([null, null]);
+
+    await name(first, 'no-such-member').expect(404);
+    await name(randomUUID(), member.id).expect(404);
+    await server().post(`/api/v1/memories/faces/${first}/name`).set(as(tokens.other)).send({}).expect(400);
+    await server().get('/api/v1/memories/faces').expect(401);
   });
 
   test('rejects requests without a session and files that are too large', async () => {

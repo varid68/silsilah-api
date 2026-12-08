@@ -4,14 +4,18 @@ import { PhotoStorageService } from './photo-storage.service';
 import { PrismaService } from './prisma.service';
 
 const pageSize = 60;
+// Named faces come first, so only rarely seen unnamed ones fall off.
+const faceLimit = 300;
 const photoKey = (id: string) => `photos/${id}.jpg`;
 const thumbnailKey = (id: string) => `thumbnails/${id}.jpg`;
+const faceKey = (id: string) => `faces/${id}.jpg`;
 const photoNotFound = () => new NotFoundException('Foto tidak ditemukan.');
 
 export type NewPhoto = { width: number; height: number; size: number; thumbnailSize: number };
 
 type PhotoRow = { id: string; uploaded_by: string; width: number; height: number; created_at: Date };
 type SizeRow = { byte_size: number; thumbnail_byte_size: number };
+type FaceRow = { id: string; member_id: string | null; photo_count: number; avatar_face_id: string };
 
 @Injectable()
 export class MemoriesService {
@@ -50,14 +54,24 @@ export class MemoriesService {
       WHERE id = ${id}::uuid AND uploaded_at IS NULL`;
   }
 
-  /** Newest first. The cursor is the id of the last photo of the previous page. */
-  async list(userId: string, cursor?: string) {
+  /**
+   * Newest first. The cursor is the id of the last photo of the previous page.
+   * With a face id, only the photos of that person.
+   */
+  async list(userId: string, cursor?: string, faceId?: string) {
     const after = cursor ?? null;
+    const face = faceId ?? null;
     const rows = await this.db.$queryRaw<PhotoRow[]>`
       SELECT id, uploaded_by, width, height, created_at FROM silsilah_memory.photo
       WHERE uploaded_at IS NOT NULL AND deleted_at IS NULL
         AND (${after}::uuid IS NULL OR (created_at, id) <
           (SELECT created_at, id FROM silsilah_memory.photo WHERE id = ${after}::uuid))
+        AND (${face}::uuid IS NULL OR EXISTS (
+          SELECT 1 FROM silsilah_memory.face
+          JOIN silsilah_memory.face_group AS of_face ON of_face.id = face.group_id
+          JOIN silsilah_memory.face_group AS chosen ON chosen.id = ${face}::uuid
+          WHERE face.photo_id = photo.id
+            AND (of_face.id = chosen.id OR of_face.member_id = chosen.member_id)))
       ORDER BY created_at DESC, id DESC
       LIMIT ${pageSize + 1}`;
     const page = rows.slice(0, pageSize);
@@ -72,6 +86,58 @@ export class MemoriesService {
       canDelete: row.uploaded_by === userId,
     })));
     return { photos, nextCursor: rows.length > pageSize ? page[page.length - 1].id : null };
+  }
+
+  /** One entry per person: groups named after the same member are shown together. */
+  async faces() {
+    const rows = await this.db.$queryRaw<FaceRow[]>`
+      SELECT
+        (array_agg(face_group.id ORDER BY face_group.created_at, face_group.id))[1] AS id,
+        face_group.member_id,
+        count(DISTINCT face.photo_id)::int AS photo_count,
+        -- A sure and large face makes the clearest picture.
+        (array_agg(face.id ORDER BY face.detection_score * LEAST(face.box_width * photo.width, 240) DESC))[1]
+          AS avatar_face_id
+      FROM silsilah_memory.face
+      JOIN silsilah_memory.face_group ON face_group.id = face.group_id
+      JOIN silsilah_memory.photo ON photo.id = face.photo_id
+      WHERE photo.uploaded_at IS NOT NULL AND photo.deleted_at IS NULL
+      GROUP BY COALESCE(face_group.member_id, face_group.id::text), face_group.member_id
+      ORDER BY (face_group.member_id IS NULL), photo_count DESC, id
+      LIMIT ${faceLimit}`;
+
+    const faces = await Promise.all(rows.map(async row => ({
+      id: row.id,
+      memberId: row.member_id,
+      photoCount: row.photo_count,
+      avatarUrl: await this.storage.readUrl(faceKey(row.avatar_face_id)),
+    })));
+    return { faces };
+  }
+
+  /**
+   * Names a person's face, or removes the name with `null`. Returns the id under
+   * which that person is now listed.
+   */
+  async nameFace(faceId: string, memberId: string | null) {
+    const [group] = await this.db.$queryRaw<{ member_id: string | null }[]>`
+      SELECT member_id FROM silsilah_memory.face_group WHERE id = ${faceId}::uuid`;
+    if (!group) throw new NotFoundException('Wajah tidak ditemukan.');
+
+    if (memberId !== null) {
+      const member = await this.db.person.findFirst({ where: { id: memberId, active: true }, select: { id: true } });
+      if (!member) throw new NotFoundException('Anggota tidak ditemukan.');
+    }
+
+    await this.db.$executeRaw`
+      UPDATE silsilah_memory.face_group SET member_id = ${memberId}
+      WHERE id = ${faceId}::uuid OR member_id = ${group.member_id}`;
+
+    if (memberId === null) return { id: faceId };
+    const [listed] = await this.db.$queryRaw<{ id: string }[]>`
+      SELECT id FROM silsilah_memory.face_group WHERE member_id = ${memberId}
+      ORDER BY created_at, id LIMIT 1`;
+    return { id: listed.id };
   }
 
   /** Only the account that uploaded a photo may remove it. The files are kept for now. */

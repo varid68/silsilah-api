@@ -88,6 +88,9 @@ membacanya lewat URL bertanda tangan, bukan lewat API.
 | `POST /memories/photos/:id/complete` | Tampilkan di galeri setelah kedua file terkirim |
 | `GET /memories/photos?cursor=` | Terbaru dulu, 60 per halaman |
 | `DELETE /memories/photos/:id` | Hanya akun pengunggah; baris ditandai, file belum dibuang |
+| `GET /memories/photos?faceId=` | Hanya foto orang itu |
+| `GET /memories/faces` | Satu baris per orang: `{id,memberId,photoCount,avatarUrl}`, maksimal 300 |
+| `POST /memories/faces/:id/name` | `{memberId}` (atau `null` untuk menghapus nama) → `{id}` |
 
 Kirim file dengan `PUT`, `Content-Type: image/jpeg`, berukuran persis seperti yang
 didaftarkan. URL unggah berlaku 5 menit.

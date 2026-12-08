@@ -1,7 +1,7 @@
 import {
   Body, Controller, Delete, Get, Header, Headers, HttpCode, Param, ParseUUIDPipe, Post, Query,
 } from '@nestjs/common';
-import { IsInt, IsOptional, IsUUID, Max, Min } from 'class-validator';
+import { IsInt, IsOptional, IsString, IsUUID, Length, Max, Min, ValidateIf } from 'class-validator';
 import { ContactAuthService } from './contact-auth.service';
 import { MemoriesService } from './memories.service';
 
@@ -27,35 +27,63 @@ class NewPhotoDto {
 class PhotoListDto {
   @IsOptional() @IsUUID()
   cursor?: string;
+
+  @IsOptional() @IsUUID()
+  faceId?: string;
+}
+
+class FaceNameDto {
+  // `null` removes the name.
+  @ValidateIf((body: FaceNameDto) => body.memberId !== null)
+  @IsString() @Length(1, 100)
+  memberId!: string | null;
 }
 
 // Family photos are only for signed-in accounts: every route starts with the session check.
-@Controller('memories/photos')
+@Controller('memories')
 export class MemoriesController {
   constructor(private readonly memories: MemoriesService, private readonly auth: ContactAuthService) {}
 
-  @Get()
+  @Get('photos')
   @Header('Cache-Control', 'private, no-store')
   async list(@Query() query: PhotoListDto, @Headers('authorization') authorization?: string) {
     const userId = await this.auth.userId(authorization);
-    return this.memories.list(userId, query.cursor);
+    return this.memories.list(userId, query.cursor, query.faceId);
   }
 
-  @Post()
+  @Post('photos')
   @Header('Cache-Control', 'private, no-store')
   async create(@Body() body: NewPhotoDto, @Headers('authorization') authorization?: string) {
     const userId = await this.auth.userId(authorization);
     return this.memories.createUpload(userId, body);
   }
 
-  @Post(':id/complete')
+  @Post('photos/:id/complete')
   @HttpCode(204)
   async complete(@Param('id', ParseUUIDPipe) id: string, @Headers('authorization') authorization?: string) {
     const userId = await this.auth.userId(authorization);
     await this.memories.completeUpload(userId, id);
   }
 
-  @Delete(':id')
+  @Get('faces')
+  @Header('Cache-Control', 'private, no-store')
+  async faces(@Headers('authorization') authorization?: string) {
+    await this.auth.userId(authorization);
+    return this.memories.faces();
+  }
+
+  @Post('faces/:id/name')
+  @HttpCode(200)
+  async nameFace(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: FaceNameDto,
+    @Headers('authorization') authorization?: string,
+  ) {
+    await this.auth.userId(authorization);
+    return this.memories.nameFace(id, body.memberId);
+  }
+
+  @Delete('photos/:id')
   @HttpCode(204)
   async remove(@Param('id', ParseUUIDPipe) id: string, @Headers('authorization') authorization?: string) {
     const userId = await this.auth.userId(authorization);
