@@ -75,3 +75,29 @@ COMMIT;
 
 Sebelum mengaktifkan lagi akun yang bocor, ganti kata sandinya di Supabase Auth,
 lalu set `enabled = true`. Mengganti kata sandi saja tidak mencabut sesi kontak.
+
+## Memori (foto keluarga)
+
+Semua endpoint `/api/v1/memories/*` membutuhkan kunci baca keluarga **dan** sesi akun
+akses. File disimpan di bucket Cloudflare R2 yang privat; aplikasi mengirim dan
+membacanya lewat URL bertanda tangan, bukan lewat API.
+
+| Endpoint | Fungsi |
+|---|---|
+| `POST /memories/photos` | `{width,height,size,thumbnailSize}` → `{id,uploadUrl,thumbnailUploadUrl}` |
+| `POST /memories/photos/:id/complete` | Tampilkan di galeri setelah kedua file terkirim |
+| `GET /memories/photos?cursor=` | Terbaru dulu, 60 per halaman |
+| `DELETE /memories/photos/:id` | Hanya akun pengunggah; baris ditandai, file belum dibuang |
+
+Kirim file dengan `PUT`, `Content-Type: image/jpeg`, berukuran persis seperti yang
+didaftarkan. URL unggah berlaku 5 menit.
+
+Menyiapkan:
+
+1. Buat bucket R2 **privat** (kelas Standard) dan API token yang hanya boleh baca/tulis
+   objek bucket itu.
+2. Set `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, dan `R2_BUCKET` pada
+   API. Tanpa keempatnya, Memori menjawab 503 dan fitur lain tetap berjalan.
+3. Jalankan `npm run db:migrate` dengan `DIRECT_URL` admin sebelum deploy. Jangan
+   menambahkan `silsilah_memory` ke exposed schemas.
+

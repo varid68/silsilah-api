@@ -1,0 +1,137 @@
+import 'reflect-metadata';
+import { createHash, randomUUID } from 'node:crypto';
+import { INestApplication } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import { PrismaClient } from '@prisma/client';
+import request from 'supertest';
+import { AppModule } from '../src/app.module';
+import { PhotoStorageService } from '../src/photo-storage.service';
+import { setupApp } from '../src/setup';
+
+const tokens = { uploader: 'a'.repeat(64), other: 'b'.repeat(64) };
+const newPhoto = { width: 2048, height: 1536, size: 500_000, thumbnailSize: 20_000 };
+const storedFiles = new Map<string, number>();
+
+describe('Memori photos with the real runtime database role', () => {
+  let admin: PrismaClient;
+  let app: INestApplication;
+
+  const as = (token: string) => ({ Authorization: `Bearer ${token}` });
+  const server = () => request(app.getHttpServer());
+
+  /** Registers a photo and, like the app, puts both files in storage. */
+  async function upload(token: string) {
+    const { body } = await server().post('/api/v1/memories/photos').set(as(token)).send(newPhoto).expect(201);
+    storedFiles.set(`photos/${body.id}.jpg`, newPhoto.size);
+    storedFiles.set(`thumbnails/${body.id}.jpg`, newPhoto.thumbnailSize);
+    return body.id as string;
+  }
+
+  const complete = (token: string, id: string) =>
+    server().post(`/api/v1/memories/photos/${id}/complete`).set(as(token));
+  const list = async (token: string, query = '') =>
+    (await server().get(`/api/v1/memories/photos${query}`).set(as(token)).expect(200)).body;
+
+  beforeAll(async () => {
+    if (process.env.ALLOW_TEST_DB !== 'true' || !process.env.DIRECT_URL?.includes('/silsilah_test_')) {
+      throw new Error('Run npm run test:integration; do not point tests at a real family database.');
+    }
+    admin = new PrismaClient({ datasources: { db: { url: process.env.DIRECT_URL } } });
+    for (const [name, token] of Object.entries(tokens)) {
+      const userId = randomUUID();
+      await admin.$executeRaw`
+        INSERT INTO silsilah_auth.contact_account (username, user_id, email)
+        VALUES (${`memori-${name}`}, ${userId}::uuid, ${`${name}@example.test`})`;
+      await admin.$executeRaw`
+        INSERT INTO silsilah_auth.contact_session (token_hash, user_id, expires_at)
+        VALUES (${createHash('sha256').update(token).digest('hex')}, ${userId}::uuid, now() + interval '1 day')`;
+    }
+
+    const module = await Test.createTestingModule({ imports: [AppModule] })
+      .overrideProvider(PhotoStorageService).useValue({
+        uploadUrl: async (key: string) => `https://storage.example.test/upload/${key}`,
+        readUrl: async (key: string) => `https://storage.example.test/${key}`,
+        size: async (key: string) => storedFiles.get(key),
+      })
+      .compile();
+    app = module.createNestApplication();
+    setupApp(app);
+    await app.init();
+  });
+
+  afterAll(async () => {
+    await admin.$executeRaw`DELETE FROM silsilah_memory.photo`;
+    await admin.$executeRaw`DELETE FROM silsilah_auth.contact_account WHERE username LIKE 'memori-%'`;
+    await app?.close();
+    await admin.$disconnect();
+  });
+
+  test('a photo appears only after its files are confirmed', async () => {
+    const { body } = await server().post('/api/v1/memories/photos').set(as(tokens.uploader)).send(newPhoto).expect(201);
+    expect((await list(tokens.uploader)).photos).toEqual([]);
+    await complete(tokens.uploader, body.id).expect(409);
+
+    storedFiles.set(`photos/${body.id}.jpg`, newPhoto.size);
+    storedFiles.set(`thumbnails/${body.id}.jpg`, newPhoto.thumbnailSize);
+    await complete(tokens.other, body.id).expect(404);
+    await complete(tokens.uploader, body.id).expect(204);
+
+    const { photos, nextCursor } = await list(tokens.uploader);
+    expect(nextCursor).toBeNull();
+    expect(photos).toEqual([expect.objectContaining({
+      id: body.id,
+      width: 2048,
+      height: 1536,
+      url: `https://storage.example.test/photos/${body.id}.jpg`,
+      thumbnailUrl: `https://storage.example.test/thumbnails/${body.id}.jpg`,
+      canDelete: true,
+    })]);
+  });
+
+  test('only the uploader can remove a photo, and the row is kept', async () => {
+    const id = await upload(tokens.uploader);
+    await complete(tokens.uploader, id).expect(204);
+
+    const seenByOther = (await list(tokens.other)).photos.find((photo: { id: string }) => photo.id === id);
+    expect(seenByOther.canDelete).toBe(false);
+    await server().delete(`/api/v1/memories/photos/${id}`).set(as(tokens.other)).expect(404);
+    await server().delete(`/api/v1/memories/photos/${id}`).set(as(tokens.uploader)).expect(204);
+
+    expect((await list(tokens.uploader)).photos.map((photo: { id: string }) => photo.id)).not.toContain(id);
+    const [{ count }] = await admin.$queryRaw<{ count: bigint }[]>`
+      SELECT count(*) FROM silsilah_memory.photo WHERE id = ${id}::uuid AND deleted_at IS NOT NULL`;
+    expect(Number(count)).toBe(1);
+  });
+
+  test('pages through the gallery newest first without repeating photos', async () => {
+    for (let index = 0; index < 61; index += 1) {
+      await complete(tokens.uploader, await upload(tokens.uploader)).expect(204);
+    }
+    const first = await list(tokens.uploader);
+    const second = await list(tokens.uploader, `?cursor=${first.nextCursor}`);
+    const all = [...first.photos, ...second.photos];
+
+    expect(first.photos).toHaveLength(60);
+    expect(second.nextCursor).toBeNull();
+    expect(new Set(all.map(photo => photo.id)).size).toBe(all.length);
+    expect(all.map(photo => photo.createdAt)).toEqual(all.map(photo => photo.createdAt).sort().reverse());
+  });
+
+  test('rejects requests without a session and files that are too large', async () => {
+    await server().get('/api/v1/memories/photos').expect(401);
+    await server().get('/api/v1/memories/photos').set(as('c'.repeat(64))).expect(401);
+    await server().post('/api/v1/memories/photos').set(as(tokens.uploader))
+      .send({ ...newPhoto, size: 5_000_001 }).expect(400);
+  });
+
+  test('the runtime role can neither delete rows nor rewrite who uploaded', async () => {
+    const runtime = new PrismaClient({ datasources: { db: { url: process.env.DATABASE_URL } } });
+    try {
+      await expect(runtime.$executeRaw`DELETE FROM silsilah_memory.photo`).rejects.toThrow('permission denied');
+      await expect(runtime.$executeRaw`UPDATE silsilah_memory.photo SET uploaded_by = ${randomUUID()}::uuid`)
+        .rejects.toThrow('permission denied');
+    } finally {
+      await runtime.$disconnect();
+    }
+  });
+});

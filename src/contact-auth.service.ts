@@ -96,6 +96,15 @@ export class ContactAuthService {
     return { expiresAt: session.expires_at.toISOString() };
   }
 
+  /** The signed-in account, for features that record who did something. */
+  async userId(authorization?: string) {
+    await this.session(authorization);
+    const [session] = await this.db.$queryRaw<{ user_id: string }[]>`
+      SELECT user_id FROM silsilah_auth.contact_session WHERE token_hash = ${readToken(authorization)}`;
+    if (!session) throw invalidSession();
+    return session.user_id;
+  }
+
   async logout(authorization?: string) {
     const tokenHash = readToken(authorization);
     await this.db.$executeRaw`DELETE FROM silsilah_auth.contact_session WHERE token_hash = ${tokenHash}`;

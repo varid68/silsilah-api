@@ -6,11 +6,19 @@ import { ContactAuthService } from './contact-auth.service';
 import { FamilyController } from './family.controller';
 import { FamilyService } from './family.service';
 import { HealthController } from './health.controller';
+import { MemoriesController } from './memories.controller';
+import { MemoriesService } from './memories.service';
+import { PhotoStorageService } from './photo-storage.service';
 import { PrismaService } from './prisma.service';
 import { ReadAccessGuard } from './read-access.guard';
 
 @Module({
-  controllers: [AppShareController, ContactAuthController, FamilyController, HealthController],
-  providers: [PrismaService, FamilyService, ContactAuthService, { provide: APP_GUARD, useClass: ReadAccessGuard }],
+  controllers: [
+    AppShareController, ContactAuthController, FamilyController, HealthController, MemoriesController,
+  ],
+  providers: [
+    PrismaService, FamilyService, ContactAuthService, MemoriesService, PhotoStorageService,
+    { provide: APP_GUARD, useClass: ReadAccessGuard },
+  ],
 })
 export class AppModule {}
