@@ -170,9 +170,10 @@ describe('Memori photos with the real runtime database role', () => {
     expect(all.map(photo => photo.createdAt)).toEqual(all.map(photo => photo.createdAt).sort().reverse());
   });
 
-  const addEvent = async (name: string, year: number) => {
+  const addEvent = async (name: string, year: number, description: string | null = null) => {
     const [row] = await admin.$queryRaw<{ id: string }[]>`
-      INSERT INTO silsilah_memory.event (name, year) VALUES (${name}, ${year}) RETURNING id`;
+      INSERT INTO silsilah_memory.event (name, year, description)
+      VALUES (${name}, ${year}, ${description}) RETURNING id`;
     return row.id;
   };
   const setEvent = (token: string, photoIds: string[], eventId: string | null) =>
@@ -186,7 +187,7 @@ describe('Memori photos with the real runtime database role', () => {
     (await list(tokens.uploader)).photos.find((photo: { id: string }) => photo.id === id)?.eventId;
 
   test('lists events newest year first with their photo count and newest photo as cover', async () => {
-    const older = await addEvent('Halal bihalal', 2024);
+    const older = await addEvent('Halal bihalal', 2024, 'Di rumah keluarga.');
     const newer = await addEvent('Acara keluarga', 2025);
     const empty = await addEvent('Reuni', 2025);
     const [first, second, removed] = [await uploaded(), await uploaded(), await uploaded()];
@@ -206,6 +207,9 @@ describe('Memori photos with the real runtime database role', () => {
       coverThumbnailUrl: `https://storage.example.test/thumbnails/${second}.jpg`,
     });
     expect(ours[1]).toMatchObject({ photoCount: 0, coverThumbnailUrl: null });
+    // The description is free text, and null for an event without one.
+    expect(ours[0].description).toBeNull();
+    expect(ours[2].description).toBe('Di rumah keluarga.');
     await server().get('/api/v1/memories/events').expect(401);
   });
 
@@ -262,6 +266,12 @@ describe('Memori photos with the real runtime database role', () => {
     }
     await server().get('/api/v1/memories/photos?eventId=bukan-uuid').set(as(tokens.uploader)).expect(400);
     expect(await eventOf(photo)).toBeNull();
+  });
+
+  test('an event description is either missing or between 1 and 2000 characters', async () => {
+    await expect(addEvent('Kosong', 2019, '')).rejects.toThrow();
+    await expect(addEvent('Terlalu panjang', 2019, 'a'.repeat(2001))).rejects.toThrow();
+    await addEvent('Pas', 2019, 'a'.repeat(2000));
   });
 
   test('deleting an event only takes its photos out of it', async () => {

@@ -17,7 +17,10 @@ const eventNotFound = () => new NotFoundException('Acara tidak ditemukan.');
 export type NewPhoto = { width: number; height: number; size: number; thumbnailSize: number };
 
 type PhotoRow = { id: string; width: number; height: number; created_at: Date; event_id: string | null };
-type EventRow = { id: string; name: string; year: number; photo_count: number; cover_photo_id: string | null };
+type EventRow = {
+  id: string; name: string; year: number; description: string | null;
+  photo_count: number; cover_photo_id: string | null;
+};
 type SizeRow = { byte_size: number; thumbnail_byte_size: number };
 type FaceRow = { id: string; member_id: string | null; photo_count: number; avatar_face_id: string };
 type PhotoFaceRow = {
@@ -101,7 +104,7 @@ export class MemoriesService {
   /** Newest events first. The cover is the newest photo of the event, if it has any. */
   async events() {
     const rows = await this.db.$queryRaw<EventRow[]>`
-      SELECT event.id, event.name, event.year, count(photo.id)::int AS photo_count,
+      SELECT event.id, event.name, event.year, event.description, count(photo.id)::int AS photo_count,
         (array_agg(photo.id ORDER BY photo.created_at DESC, photo.id DESC)
           FILTER (WHERE photo.id IS NOT NULL))[1] AS cover_photo_id
       FROM silsilah_memory.event
@@ -113,6 +116,7 @@ export class MemoriesService {
       id: row.id,
       name: row.name,
       year: row.year,
+      description: row.description,
       photoCount: row.photo_count,
       coverThumbnailUrl: row.cover_photo_id ? await this.storage.readUrl(thumbnailKey(row.cover_photo_id)) : null,
     })));
