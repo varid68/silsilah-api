@@ -12,10 +12,12 @@ const photoKey = (id: string) => `photos/${id}.jpg`;
 const thumbnailKey = (id: string) => `thumbnails/${id}.jpg`;
 const faceKey = (id: string) => `faces/${id}.jpg`;
 const photoNotFound = () => new NotFoundException('Foto tidak ditemukan.');
+const eventNotFound = () => new NotFoundException('Acara tidak ditemukan.');
 
 export type NewPhoto = { width: number; height: number; size: number; thumbnailSize: number };
 
-type PhotoRow = { id: string; width: number; height: number; created_at: Date };
+type PhotoRow = { id: string; width: number; height: number; created_at: Date; event_id: string | null };
+type EventRow = { id: string; name: string; year: number; photo_count: number; cover_photo_id: string | null };
 type SizeRow = { byte_size: number; thumbnail_byte_size: number };
 type FaceRow = { id: string; member_id: string | null; photo_count: number; avatar_face_id: string };
 type PhotoFaceRow = {
@@ -62,13 +64,14 @@ export class MemoriesService {
 
   /**
    * Newest first. The cursor is the id of the last photo of the previous page.
-   * With a face id, only the photos of that person.
+   * With a face id, only the photos of that person; with an event id, only the photos of that event.
    */
-  async list(cursor?: string, faceId?: string) {
+  async list(cursor?: string, faceId?: string, eventId?: string) {
     const after = cursor ?? null;
     const face = faceId ?? null;
+    const event = eventId ?? null;
     const rows = await this.db.$queryRaw<PhotoRow[]>`
-      SELECT id, width, height, created_at FROM silsilah_memory.photo
+      SELECT id, width, height, created_at, event_id FROM silsilah_memory.photo
       WHERE uploaded_at IS NOT NULL AND deleted_at IS NULL
         AND (${after}::uuid IS NULL OR (created_at, id) <
           (SELECT created_at, id FROM silsilah_memory.photo WHERE id = ${after}::uuid))
@@ -78,6 +81,7 @@ export class MemoriesService {
           JOIN silsilah_memory.face_group AS chosen ON chosen.id = ${face}::uuid
           WHERE face.photo_id = photo.id
             AND (of_face.id = chosen.id OR of_face.member_id = chosen.member_id)))
+        AND (${event}::uuid IS NULL OR event_id = ${event}::uuid)
       ORDER BY created_at DESC, id DESC
       LIMIT ${pageSize + 1}`;
     const page = rows.slice(0, pageSize);
@@ -87,10 +91,50 @@ export class MemoriesService {
       width: row.width,
       height: row.height,
       createdAt: row.created_at.toISOString(),
+      eventId: row.event_id,
       url: await this.storage.readUrl(photoKey(row.id)),
       thumbnailUrl: await this.storage.readUrl(thumbnailKey(row.id)),
     })));
     return { photos, nextCursor: rows.length > pageSize ? page[page.length - 1].id : null };
+  }
+
+  /** Newest events first. The cover is the newest photo of the event, if it has any. */
+  async events() {
+    const rows = await this.db.$queryRaw<EventRow[]>`
+      SELECT event.id, event.name, event.year, count(photo.id)::int AS photo_count,
+        (array_agg(photo.id ORDER BY photo.created_at DESC, photo.id DESC)
+          FILTER (WHERE photo.id IS NOT NULL))[1] AS cover_photo_id
+      FROM silsilah_memory.event
+      LEFT JOIN silsilah_memory.photo
+        ON photo.event_id = event.id AND photo.uploaded_at IS NOT NULL AND photo.deleted_at IS NULL
+      GROUP BY event.id
+      ORDER BY event.year DESC, event.name, event.id`;
+    return Promise.all(rows.map(async row => ({
+      id: row.id,
+      name: row.name,
+      year: row.year,
+      photoCount: row.photo_count,
+      coverThumbnailUrl: row.cover_photo_id ? await this.storage.readUrl(thumbnailKey(row.cover_photo_id)) : null,
+    })));
+  }
+
+  /**
+   * Puts photos in an event, moving those that were in another one, or takes them out of
+   * their event when `eventId` is null. Either all photos change or none does.
+   */
+  async setPhotoEvent(photoIds: string[], eventId: string | null) {
+    await this.db.$transaction(async transaction => {
+      if (eventId) {
+        const found = await transaction.$queryRaw<{ id: string }[]>`
+          SELECT id FROM silsilah_memory.event WHERE id = ${eventId}::uuid`;
+        if (found.length === 0) throw eventNotFound();
+      }
+      const changed = await transaction.$queryRaw<{ id: string }[]>`
+        UPDATE silsilah_memory.photo SET event_id = ${eventId}::uuid
+        WHERE id = ANY(${photoIds}::uuid[]) AND uploaded_at IS NOT NULL AND deleted_at IS NULL
+        RETURNING id`;
+      if (changed.length !== photoIds.length) throw photoNotFound();
+    });
   }
 
   /**

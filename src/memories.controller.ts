@@ -1,7 +1,9 @@
 import {
   Body, Controller, Delete, ForbiddenException, Get, Header, Headers, HttpCode, Param, ParseUUIDPipe, Post, Query,
 } from '@nestjs/common';
-import { IsInt, IsOptional, IsString, IsUUID, Length, Max, Min, ValidateIf } from 'class-validator';
+import {
+  ArrayMaxSize, ArrayMinSize, ArrayUnique, IsArray, IsInt, IsOptional, IsString, IsUUID, Length, Max, Min, ValidateIf,
+} from 'class-validator';
 import { ContactAuthService } from './contact-auth.service';
 import { MemoriesService } from './memories.service';
 
@@ -9,6 +11,7 @@ import { MemoriesService } from './memories.service';
 const maxSide = 10_000;
 const maxPhotoBytes = 5_000_000;
 const maxThumbnailBytes = 300_000;
+const maxPhotosPerChange = 100;
 
 class NewPhotoDto {
   @IsInt() @Min(1) @Max(maxSide)
@@ -30,6 +33,9 @@ class PhotoListDto {
 
   @IsOptional() @IsUUID()
   faceId?: string;
+
+  @IsOptional() @IsUUID()
+  eventId?: string;
 }
 
 class FaceListDto {
@@ -44,6 +50,16 @@ class FaceNameDto {
   memberId!: string | null;
 }
 
+class PhotoEventDto {
+  @IsArray() @ArrayMinSize(1) @ArrayMaxSize(maxPhotosPerChange) @ArrayUnique() @IsUUID('all', { each: true })
+  photoIds!: string[];
+
+  // `null` takes the photos out of their event.
+  @ValidateIf((body: PhotoEventDto) => body.eventId !== null)
+  @IsUUID()
+  eventId!: string | null;
+}
+
 // Family photos are only for signed-in accounts: every route starts with the session check.
 @Controller('memories')
 export class MemoriesController {
@@ -53,7 +69,14 @@ export class MemoriesController {
   @Header('Cache-Control', 'private, no-store')
   async list(@Query() query: PhotoListDto, @Headers('authorization') authorization?: string) {
     const { canManage } = await this.auth.account(authorization);
-    return { ...await this.memories.list(query.cursor, query.faceId), canManage };
+    return { ...await this.memories.list(query.cursor, query.faceId, query.eventId), canManage };
+  }
+
+  @Get('events')
+  @Header('Cache-Control', 'private, no-store')
+  async events(@Headers('authorization') authorization?: string) {
+    const { canManage } = await this.auth.account(authorization);
+    return { events: await this.memories.events(), canManage };
   }
 
   @Post('photos')
@@ -95,6 +118,13 @@ export class MemoriesController {
     return this.memories.nameFace(id, body.memberId);
   }
 
+  @Post('photos/event')
+  @HttpCode(204)
+  async setPhotoEvent(@Body() body: PhotoEventDto, @Headers('authorization') authorization?: string) {
+    await this.requireManager(authorization);
+    await this.memories.setPhotoEvent(body.photoIds, body.eventId);
+  }
+
   @Delete('photos/:id')
   @HttpCode(204)
   async remove(@Param('id', ParseUUIDPipe) id: string, @Headers('authorization') authorization?: string) {
@@ -104,6 +134,6 @@ export class MemoriesController {
 
   private async requireManager(authorization?: string) {
     const { canManage } = await this.auth.account(authorization);
-    if (!canManage) throw new ForbiddenException('Akun ini tidak boleh mengubah foto atau nama wajah.');
+    if (!canManage) throw new ForbiddenException('Akun ini tidak boleh mengubah foto, acara, atau nama wajah.');
   }
 }

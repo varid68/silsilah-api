@@ -170,6 +170,109 @@ describe('Memori photos with the real runtime database role', () => {
     expect(all.map(photo => photo.createdAt)).toEqual(all.map(photo => photo.createdAt).sort().reverse());
   });
 
+  const addEvent = async (name: string, year: number) => {
+    const [row] = await admin.$queryRaw<{ id: string }[]>`
+      INSERT INTO silsilah_memory.event (name, year) VALUES (${name}, ${year}) RETURNING id`;
+    return row.id;
+  };
+  const setEvent = (token: string, photoIds: string[], eventId: string | null) =>
+    server().post('/api/v1/memories/photos/event').set(as(token)).send({ photoIds, eventId });
+  const uploaded = async () => {
+    const id = await upload(tokens.uploader);
+    await complete(tokens.uploader, id).expect(204);
+    return id;
+  };
+  const eventOf = async (id: string) =>
+    (await list(tokens.uploader)).photos.find((photo: { id: string }) => photo.id === id)?.eventId;
+
+  test('lists events newest year first with their photo count and newest photo as cover', async () => {
+    const older = await addEvent('Halal bihalal', 2024);
+    const newer = await addEvent('Acara keluarga', 2025);
+    const empty = await addEvent('Reuni', 2025);
+    const [first, second, removed] = [await uploaded(), await uploaded(), await uploaded()];
+    const unfinished = await upload(tokens.uploader);
+    await setEvent(tokens.manager, [first, second, removed], newer).expect(204);
+    await server().delete(`/api/v1/memories/photos/${removed}`).set(as(tokens.manager)).expect(204);
+    await admin.$executeRaw`UPDATE silsilah_memory.photo SET event_id = ${newer}::uuid WHERE id = ${unfinished}::uuid`;
+
+    const { body } = await server().get('/api/v1/memories/events').set(as(tokens.uploader)).expect(200);
+    const ours = body.events.filter((event: { id: string }) => [older, newer, empty].includes(event.id));
+
+    expect(body.canManage).toBe(false);
+    // Same year: by name. An unfinished or deleted photo is not counted.
+    expect(ours.map((event: { id: string }) => event.id)).toEqual([newer, empty, older]);
+    expect(ours[0]).toMatchObject({
+      name: 'Acara keluarga', year: 2025, photoCount: 2,
+      coverThumbnailUrl: `https://storage.example.test/thumbnails/${second}.jpg`,
+    });
+    expect(ours[1]).toMatchObject({ photoCount: 0, coverThumbnailUrl: null });
+    await server().get('/api/v1/memories/events').expect(401);
+  });
+
+  test('only a managing account puts photos in an event, moves them, or takes them out', async () => {
+    const [from, to] = [await addEvent('Dari', 2023), await addEvent('Ke', 2024)];
+    const [one, two, other] = [await uploaded(), await uploaded(), await uploaded()];
+
+    await setEvent(tokens.uploader, [one], from).expect(403);
+    expect(await eventOf(one)).toBeNull();
+
+    await setEvent(tokens.manager, [one, two], from).expect(204);
+    expect((await list(tokens.uploader, `?eventId=${from}`)).photos.map((photo: { id: string }) => photo.id).sort())
+      .toEqual([one, two].sort());
+
+    // A photo is in one event only: putting it in another moves it.
+    await setEvent(tokens.manager, [two], to).expect(204);
+    expect(await eventOf(two)).toBe(to);
+    expect((await list(tokens.uploader, `?eventId=${from}`)).photos.map((photo: { id: string }) => photo.id))
+      .toEqual([one]);
+
+    await setEvent(tokens.manager, [one, two], null).expect(204);
+    expect(await eventOf(one)).toBeNull();
+    expect((await list(tokens.uploader, `?eventId=${to}`)).photos).toHaveLength(0);
+    expect(await eventOf(other)).toBeNull();
+  });
+
+  test('a change with an unknown photo, deleted photo or event changes nothing', async () => {
+    const event = await addEvent('Tidak berubah', 2022);
+    const [kept, deleted] = [await uploaded(), await uploaded()];
+    await server().delete(`/api/v1/memories/photos/${deleted}`).set(as(tokens.manager)).expect(204);
+    const unfinished = await upload(tokens.uploader);
+
+    for (const ids of [[kept, randomUUID()], [kept, deleted], [kept, unfinished]]) {
+      await setEvent(tokens.manager, ids, event).expect(404);
+    }
+    await setEvent(tokens.manager, [kept], randomUUID()).expect(404);
+    expect(await eventOf(kept)).toBeNull();
+  });
+
+  test('rejects a change without photos, with too many, with repeats or without an event field', async () => {
+    const photo = await uploaded();
+    const event = await addEvent('Salah isi', 2021);
+    const many = Array.from({ length: 101 }, () => randomUUID());
+    const bodies = [
+      { photoIds: [], eventId: event },
+      { photoIds: many, eventId: event },
+      { photoIds: [photo, photo], eventId: event },
+      { photoIds: ['bukan-uuid'], eventId: event },
+      { photoIds: [photo], eventId: 'bukan-uuid' },
+      { photoIds: [photo] },
+    ];
+    for (const body of bodies) {
+      await server().post('/api/v1/memories/photos/event').set(as(tokens.manager)).send(body).expect(400);
+    }
+    await server().get('/api/v1/memories/photos?eventId=bukan-uuid').set(as(tokens.uploader)).expect(400);
+    expect(await eventOf(photo)).toBeNull();
+  });
+
+  test('deleting an event only takes its photos out of it', async () => {
+    const event = await addEvent('Dihapus', 2020);
+    const photo = await uploaded();
+    await setEvent(tokens.manager, [photo], event).expect(204);
+    await admin.$executeRaw`DELETE FROM silsilah_memory.event WHERE id = ${event}::uuid`;
+
+    expect(await eventOf(photo)).toBeNull();
+  });
+
   test('faces are listed per person, named from the family tree, and filter the gallery', async () => {
     const [beach, wedding] = [await upload(tokens.uploader), await upload(tokens.uploader)];
     await complete(tokens.uploader, beach).expect(204);
@@ -265,6 +368,11 @@ describe('Memori photos with the real runtime database role', () => {
       await expect(runtime.$executeRaw`UPDATE silsilah_memory.photo SET uploaded_by = ${randomUUID()}::uuid`)
         .rejects.toThrow('permission denied');
       await expect(runtime.$executeRaw`UPDATE silsilah_auth.contact_account SET can_manage = true`)
+        .rejects.toThrow('permission denied');
+      // Events are added by an admin; the app only fills them with photos.
+      await expect(runtime.$executeRaw`INSERT INTO silsilah_memory.event (name, year) VALUES ('Baru', 2026)`)
+        .rejects.toThrow('permission denied');
+      await expect(runtime.$executeRaw`UPDATE silsilah_memory.event SET name = 'Lain'`)
         .rejects.toThrow('permission denied');
     } finally {
       await runtime.$disconnect();
