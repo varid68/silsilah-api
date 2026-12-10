@@ -11,3 +11,6 @@ __pycache__/
 !.env.test.example
 
 .DS_Store
+
+# Firebase service account of the face worker
+face-worker/firebase-key.json

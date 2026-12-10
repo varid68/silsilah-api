@@ -1,4 +1,7 @@
-"""Finds faces in new Memori photos and groups the ones that look like the same person."""
+"""
+Finds faces in new Memori photos and groups the ones that look like the same person.
+Also tells the family when new photos have arrived.
+"""
 import logging
 import os
 import time
@@ -6,9 +9,11 @@ from uuid import uuid4
 
 import boto3
 import cv2
+import firebase_admin
 import numpy as np
 import psycopg
 from botocore.config import Config
+from firebase_admin import messaging
 from insightface.app import FaceAnalysis
 
 MODEL_NAME = 'buffalo_l'
@@ -22,6 +27,10 @@ SAME_PERSON_SIMILARITY = 0.5
 AVATAR_SIDE = 240
 MAX_ATTEMPTS = 3
 POLL_SECONDS = 60
+# The app subscribes to this topic while a family account is signed in.
+NOTIFICATION_TOPIC = 'memori'
+# One notification per batch: sent once nobody has uploaded for this long.
+QUIET_MINUTES = 10
 
 log = logging.getLogger('face-worker')
 
@@ -207,10 +216,49 @@ def process_pending(db, storage, model):
             log.exception('Photo %s failed', photo_id)
 
 
+def send_new_photos_notification(count):
+    # No names or pictures: a notification also shows on the lock screen.
+    messaging.send(messaging.Message(
+        topic=NOTIFICATION_TOPIC,
+        notification=messaging.Notification(
+            title='Bani Asrori',
+            body=f'{count} foto baru di Memori',
+        ),
+        # The app opens this screen when the notification is tapped.
+        data={'screen': 'Memori'},
+    ))
+
+
+def announce_new_photos(db, send):
+    """Sends one notification for all new photos, after the uploading has stopped."""
+    # If sending fails, the photos stay unannounced and are tried again.
+    with db.transaction():
+        count = db.execute(
+            """
+            UPDATE silsilah_memory.photo SET notified_at = now()
+            WHERE uploaded_at IS NOT NULL AND deleted_at IS NULL AND notified_at IS NULL
+                AND NOT EXISTS (
+                    SELECT 1 FROM silsilah_memory.photo
+                    WHERE notified_at IS NULL AND deleted_at IS NULL
+                        AND uploaded_at > now() - make_interval(mins => %s)
+                )
+            """,
+            (QUIET_MINUTES,),
+        ).rowcount
+        if count:
+            send(count)
+            log.info('Notified about %d new photos', count)
+
+
 def main():
     logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')
     storage = Storage()
     model = load_model()
+    notify = 'GOOGLE_APPLICATION_CREDENTIALS' in os.environ
+    if notify:
+        firebase_admin.initialize_app()
+    else:
+        log.warning('Notifications are off: GOOGLE_APPLICATION_CREDENTIALS is not set')
     log.info('Waiting for photos')
 
     while True:
@@ -220,6 +268,13 @@ def main():
                 os.environ['DATABASE_URL'], autocommit=True, prepare_threshold=None,
             ) as db:
                 process_pending(db, storage, model)
+                if notify:
+                    try:
+                        announce_new_photos(db, send_new_photos_notification)
+                    except psycopg.OperationalError:
+                        raise
+                    except Exception:
+                        log.exception('The notification was not sent')
         except psycopg.OperationalError:
             log.exception('The database is not reachable')
         time.sleep(POLL_SECONDS)

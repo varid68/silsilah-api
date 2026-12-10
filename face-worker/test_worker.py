@@ -1,5 +1,6 @@
 """Run with: python -m unittest (inside the worker environment)."""
 import unittest
+from unittest.mock import MagicMock
 
 import cv2
 import numpy as np
@@ -36,6 +37,27 @@ class FacePictureTest(unittest.TestCase):
 
         avatar = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
         self.assertEqual(avatar.shape, (worker.AVATAR_SIDE, worker.AVATAR_SIDE, 3))
+
+
+class NotificationTest(unittest.TestCase):
+    def db(self, new_photos):
+        db = MagicMock()
+        db.execute.return_value.rowcount = new_photos
+        return db
+
+    def test_sends_one_notification_for_all_new_photos(self):
+        send = MagicMock()
+
+        worker.announce_new_photos(self.db(12), send)
+
+        send.assert_called_once_with(12)
+
+    def test_stays_quiet_without_new_photos(self):
+        send = MagicMock()
+
+        worker.announce_new_photos(self.db(0), send)
+
+        send.assert_not_called()
 
 
 if __name__ == '__main__':

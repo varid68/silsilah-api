@@ -141,6 +141,20 @@ Model itu hanya boleh dipakai untuk aplikasi keluarga non-profit ini (izin Insig
      --log-opt max-size=10m --log-opt max-file=3 silsilah-face-worker
    ```
 
+#### Notifikasi foto baru
+
+Setelah 10 menit tanpa unggahan baru, worker mengirim satu notifikasi ("12 foto baru di
+Memori") ke topik FCM `memori`. Aplikasi berlangganan topik itu hanya saat masuk akun.
+
+1. Jalankan migrasi `memory_photo_notified` sebelum menjalankan worker baru.
+2. Di Firebase Console, buka Project settings → Service accounts → Generate new private key.
+3. Simpan di VPS sebagai `firebase-key.json`. **Jangan di repo.** Pengguna `worker` di dalam
+   container harus bisa membacanya (`chmod 644`, di folder yang hanya bisa dibuka pemiliknya).
+4. Di `.env`, isi `GOOGLE_APPLICATION_CREDENTIALS=/app/firebase-key.json`.
+5. Tambahkan `-v "$PWD/firebase-key.json:/app/firebase-key.json:ro"` pada `docker run` di atas.
+
+Tanpa variabel itu, notifikasi dimatikan dan worker tetap mencari wajah.
+
 Foto yang gagal tiga kali dilewati (`face_attempts`). Hapus foto lewat API, bukan
 langsung di database: menghapus baris saja meninggalkan file di R2.
 
