@@ -183,6 +183,17 @@ export class MemoriesService {
     return { searching: photo.searching, faces };
   }
 
+  async memberPhotoCount(memberId: string) {
+    const rows = await this.db.$queryRaw<{ photo_count: number }[]>`
+      SELECT count(DISTINCT face.photo_id)::int AS photo_count
+      FROM silsilah_memory.face
+      JOIN silsilah_memory.face_group ON face_group.id = face.group_id
+      JOIN silsilah_memory.photo ON photo.id = face.photo_id
+      WHERE face_group.member_id = ${memberId}
+        AND photo.uploaded_at IS NOT NULL AND photo.deleted_at IS NULL`;
+    return { photoCount: rows[0].photo_count };
+  }
+
   /**
    * One entry per person: groups named after the same member are shown together.
    * With a face id, only that person, also when outside the limit of the list.

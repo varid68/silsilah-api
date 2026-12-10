@@ -63,10 +63,19 @@ class PhotoEventDto {
   eventId!: string | null;
 }
 
-// Family photos are only for signed-in accounts: every route starts with the session check.
+// Family photos are only for signed-in accounts: every route that gives out photos or faces
+// starts with the session check.
 @Controller('memories')
 export class MemoriesController {
   constructor(private readonly memories: MemoriesService, private readonly auth: ContactAuthService) {}
+
+  // Open without a session, so the app can tell a guest that there is something to sign in for.
+  // It answers with a number only.
+  @Get('members/:memberId/photo-count')
+  @Header('Cache-Control', 'private, no-store')
+  memberPhotoCount(@Param('memberId') memberId: string) {
+    return this.memories.memberPhotoCount(memberId);
+  }
 
   @Get('photos')
   @Header('Cache-Control', 'private, no-store')

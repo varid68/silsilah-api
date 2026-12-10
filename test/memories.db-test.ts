@@ -325,6 +325,12 @@ describe('Memori photos with the real runtime database role', () => {
     expect(await faces()).toEqual([expect.objectContaining({ id: first, memberId: member.id, photoCount: 2 })]);
     expect(await photoIds(first)).toEqual([beach, wedding].sort());
 
+    // A guest learns how many photos there are, and nothing else.
+    const count = (memberId: string) =>
+      server().get(`/api/v1/memories/members/${memberId}/photo-count`).expect(200);
+    expect((await count(member.id)).body).toEqual({ photoCount: 2 });
+    expect((await count('no-such-member')).body).toEqual({ photoCount: 0 });
+
     await name(first, null).expect(200, { id: first });
     expect((await faces()).map((face: { memberId: string | null }) => face.memberId)).toEqual([null, null]);
 
