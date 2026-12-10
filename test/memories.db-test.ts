@@ -104,6 +104,23 @@ describe('Memori photos with the real runtime database role', () => {
     })]);
   });
 
+  test('keeps when a photo was taken, unless that date cannot be right', async () => {
+    const takenAt = async (value?: string) => {
+      const { body } = await server().post('/api/v1/memories/photos').set(as(tokens.uploader))
+        .send({ ...newPhoto, takenAt: value }).expect(201);
+      const [row] = await admin.$queryRaw<{ taken_at: Date | null }[]>`
+        SELECT taken_at FROM silsilah_memory.photo WHERE id = ${body.id}::uuid`;
+      return row.taken_at?.toISOString() ?? null;
+    };
+
+    expect(await takenAt('2025-04-03T10:00:00.000+0700')).toBe('2025-04-03T03:00:00.000Z');
+    expect(await takenAt()).toBeNull();
+    expect(await takenAt('1800-01-01T00:00:00.000Z')).toBeNull();
+    expect(await takenAt('2999-01-01T00:00:00.000Z')).toBeNull();
+    await server().post('/api/v1/memories/photos').set(as(tokens.uploader))
+      .send({ ...newPhoto, takenAt: 'kemarin' }).expect(400);
+  });
+
   /** What the face worker writes for one face, in a new group unless one is given. */
   async function addFace(photoId: string, groupId?: string) {
     const faceId = randomUUID();

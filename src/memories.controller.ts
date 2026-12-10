@@ -2,7 +2,7 @@ import {
   Body, Controller, Delete, ForbiddenException, Get, Header, Headers, HttpCode, Param, ParseUUIDPipe, Post, Query,
 } from '@nestjs/common';
 import {
-  ArrayMaxSize, ArrayMinSize, ArrayUnique, IsArray, IsInt, IsOptional, IsString, IsUUID, Length, Max, Min, ValidateIf,
+  ArrayMaxSize, ArrayMinSize, ArrayUnique, IsArray, IsInt, IsISO8601, IsOptional, IsString, IsUUID, Length, Max, Min, ValidateIf,
 } from 'class-validator';
 import { ContactAuthService } from './contact-auth.service';
 import { MemoriesService } from './memories.service';
@@ -25,6 +25,9 @@ class NewPhotoDto {
 
   @IsInt() @Min(1) @Max(maxThumbnailBytes)
   thumbnailSize!: number;
+
+  @IsOptional() @IsISO8601()
+  takenAt?: string;
 }
 
 class PhotoListDto {

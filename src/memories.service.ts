@@ -14,7 +14,15 @@ const faceKey = (id: string) => `faces/${id}.jpg`;
 const photoNotFound = () => new NotFoundException('Foto tidak ditemukan.');
 const eventNotFound = () => new NotFoundException('Acara tidak ditemukan.');
 
-export type NewPhoto = { width: number; height: number; size: number; thumbnailSize: number };
+export type NewPhoto = {
+  width: number; height: number; size: number; thumbnailSize: number; takenAt?: string;
+};
+
+// A camera with a wrong clock must not fail the upload: such a date is simply not kept.
+const plausibleDate = (value?: string) => {
+  const date = value ? new Date(value) : null;
+  return date && date.getUTCFullYear() >= 1900 && date.getTime() <= Date.now() + 86_400_000 ? date : null;
+};
 
 type PhotoRow = { id: string; width: number; height: number; created_at: Date; event_id: string | null };
 type EventRow = {
@@ -40,8 +48,10 @@ export class MemoriesService {
       this.storage.uploadUrl(thumbnailKey(id), photo.thumbnailSize),
     ]);
     await this.db.$executeRaw`
-      INSERT INTO silsilah_memory.photo (id, uploaded_by, width, height, byte_size, thumbnail_byte_size)
-      VALUES (${id}::uuid, ${userId}::uuid, ${photo.width}, ${photo.height}, ${photo.size}, ${photo.thumbnailSize})`;
+      INSERT INTO silsilah_memory.photo
+        (id, uploaded_by, width, height, byte_size, thumbnail_byte_size, taken_at)
+      VALUES (${id}::uuid, ${userId}::uuid, ${photo.width}, ${photo.height}, ${photo.size}, ${photo.thumbnailSize},
+        ${plausibleDate(photo.takenAt)}::timestamptz)`;
     return { id, uploadUrl, thumbnailUploadUrl };
   }
 
