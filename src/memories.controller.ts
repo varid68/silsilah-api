@@ -1,5 +1,6 @@
 import {
   Body, Controller, Delete, ForbiddenException, Get, Header, Headers, HttpCode, Param, ParseUUIDPipe, Post, Query,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import {
   ArrayMaxSize, ArrayMinSize, ArrayUnique, IsArray, IsInt, IsISO8601, IsOptional, IsString, IsUUID, Length, Max, Min, ValidateIf,
@@ -12,6 +13,9 @@ const maxSide = 10_000;
 const maxPhotoBytes = 5_000_000;
 const maxThumbnailBytes = 300_000;
 const maxPhotosPerChange = 100;
+
+// Set UPLOADS_ENABLED=false to stop new uploads, for example when storage is nearly full.
+const uploadsEnabled = () => process.env.UPLOADS_ENABLED?.trim().toLowerCase() !== 'false';
 
 class NewPhotoDto {
   @IsInt() @Min(1) @Max(maxSide)
@@ -81,7 +85,8 @@ export class MemoriesController {
   @Header('Cache-Control', 'private, no-store')
   async list(@Query() query: PhotoListDto, @Headers('authorization') authorization?: string) {
     const { canManage } = await this.auth.account(authorization);
-    return { ...await this.memories.list(query.cursor, query.faceId, query.eventId), canManage };
+    const page = await this.memories.list(query.cursor, query.faceId, query.eventId);
+    return { ...page, canManage, uploadEnabled: uploadsEnabled() };
   }
 
   @Get('events')
@@ -95,6 +100,8 @@ export class MemoriesController {
   @Header('Cache-Control', 'private, no-store')
   async create(@Body() body: NewPhotoDto, @Headers('authorization') authorization?: string) {
     const { userId } = await this.auth.account(authorization);
+    // 503, which released apps already show as "Memori is not available".
+    if (!uploadsEnabled()) throw new ServiceUnavailableException('Unggah foto sedang dimatikan.');
     return this.memories.createUpload(userId, body);
   }
 

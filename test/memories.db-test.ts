@@ -104,6 +104,20 @@ describe('Memori photos with the real runtime database role', () => {
     })]);
   });
 
+  test('uploads can be switched off while uploads already started still finish', async () => {
+    const started = await upload(tokens.uploader);
+    process.env.UPLOADS_ENABLED = 'false';
+    try {
+      await server().post('/api/v1/memories/photos').set(as(tokens.manager)).send(newPhoto).expect(503);
+      await complete(tokens.uploader, started).expect(204);
+      expect((await list(tokens.uploader)).uploadEnabled).toBe(false);
+    } finally {
+      delete process.env.UPLOADS_ENABLED;
+    }
+    expect((await list(tokens.uploader)).uploadEnabled).toBe(true);
+    await server().delete(`/api/v1/memories/photos/${started}`).set(as(tokens.manager)).expect(204);
+  });
+
   test('keeps when a photo was taken, unless that date cannot be right', async () => {
     const takenAt = async (value?: string) => {
       const { body } = await server().post('/api/v1/memories/photos').set(as(tokens.uploader))
