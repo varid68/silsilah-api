@@ -222,7 +222,7 @@ def send_new_photos_notification(count):
         topic=NOTIFICATION_TOPIC,
         notification=messaging.Notification(
             title='Bani Asrori',
-            body=f'{count} foto baru di Memori',
+            body=f'{count} foto baru ditambahkan di Memori. Ketuk untuk melihat.',
         ),
         # The app opens this screen when the notification is tapped.
         data={'screen': 'Memori'},
