@@ -153,7 +153,9 @@ describe('Real PostgreSQL import + read-only Prisma + Nest HTTP', () => {
       expect(upstream).not.toHaveBeenCalled();
       await login('keluarga-2').expect(401);
       const { body } = await login(' KELUARGA-2 ').expect('Cache-Control', 'private, no-store').expect(200);
-      expect(body).toEqual({ token: expect.stringMatching(/^[0-9a-f]{64}$/), expiresAt: expect.any(String) });
+      expect(body).toEqual({
+        token: expect.stringMatching(/^[0-9a-f]{64}$/), expiresAt: expect.any(String), username: 'keluarga-2',
+      });
       const [row] = await admin.$queryRaw<{ token_hash: string }[]>`SELECT token_hash FROM silsilah_auth.contact_session WHERE user_id = ${userId}::uuid`;
       expect(row.token_hash).toBe(createHash('sha256').update(body.token).digest('hex'));
       const bearer = `Bearer ${body.token}`;
@@ -161,6 +163,7 @@ describe('Real PostgreSQL import + read-only Prisma + Nest HTTP', () => {
       const before = await request(app.getHttpServer()).get('/api/v1/auth/session').set('Authorization', bearer).expect(200);
       const refreshed = await request(app.getHttpServer()).post('/api/v1/auth/session').set('Authorization', bearer).expect(200);
       expect(Date.parse(refreshed.body.expiresAt) - Date.parse(before.body.expiresAt)).toBeGreaterThan(28 * 86400_000);
+      expect([before.body.username, refreshed.body.username]).toEqual(['keluarga-2', 'keluarga-2']);
       await request(app.getHttpServer()).post('/api/v1/auth/logout').set('Authorization', bearer).expect(204);
       await request(app.getHttpServer()).get('/api/v1/auth/session').set('Authorization', bearer).expect(401);
     } finally {

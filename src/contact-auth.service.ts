@@ -15,6 +15,7 @@ function readToken(header?: string) {
 
 type Account = { user_id: string; email: string };
 type Session = { expires_at: Date };
+type NamedSession = Session & { username: string };
 
 @Injectable()
 export class ContactAuthService {
@@ -77,23 +78,23 @@ export class ContactAuthService {
       WHERE user_id = ${account.user_id}::uuid AND enabled
       RETURNING expires_at`;
     if (!session) throw invalidCredentials();
-    return { token, expiresAt: session.expires_at.toISOString() };
+    return { token, expiresAt: session.expires_at.toISOString(), username };
   }
 
   async session(authorization?: string, touch = true) {
     const tokenHash = readToken(authorization);
-    const [session] = touch ? await this.db.$queryRaw<Session[]>`
+    const [session] = touch ? await this.db.$queryRaw<NamedSession[]>`
       UPDATE silsilah_auth.contact_session AS session
       SET expires_at = GREATEST(session.expires_at, now() + make_interval(days => ${idleDays}::int))
       FROM silsilah_auth.contact_account AS account
       WHERE session.token_hash = ${tokenHash} AND session.expires_at > now()
         AND session.user_id = account.user_id AND account.enabled
-      RETURNING session.expires_at` : await this.db.$queryRaw<Session[]>`
-      SELECT session.expires_at FROM silsilah_auth.contact_session AS session
+      RETURNING session.expires_at, account.username` : await this.db.$queryRaw<NamedSession[]>`
+      SELECT session.expires_at, account.username FROM silsilah_auth.contact_session AS session
       JOIN silsilah_auth.contact_account AS account USING (user_id)
       WHERE session.token_hash = ${tokenHash} AND session.expires_at > now() AND account.enabled`;
     if (!session) throw invalidSession();
-    return { expiresAt: session.expires_at.toISOString() };
+    return { expiresAt: session.expires_at.toISOString(), username: session.username };
   }
 
   /** The signed-in account, and whether it may delete photos and name faces. */
