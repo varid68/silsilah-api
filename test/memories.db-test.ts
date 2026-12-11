@@ -135,6 +135,22 @@ describe('Memori photos with the real runtime database role', () => {
       .send({ ...newPhoto, takenAt: 'kemarin' }).expect(400);
   });
 
+  test('lists the date a photo was taken, or null when it is unknown', async () => {
+    const { body } = await server().post('/api/v1/memories/photos').set(as(tokens.uploader))
+      .send({ ...newPhoto, takenAt: '2025-04-03T10:00:00.000+0700' }).expect(201);
+    storedFiles.set(`photos/${body.id}.jpg`, newPhoto.size);
+    storedFiles.set(`thumbnails/${body.id}.jpg`, newPhoto.thumbnailSize);
+    await complete(tokens.uploader, body.id).expect(204);
+    const undated = await upload(tokens.uploader);
+    await complete(tokens.uploader, undated).expect(204);
+
+    const { photos } = await list(tokens.uploader);
+    const takenAt = (id: string) => photos.find((photo: { id: string }) => photo.id === id).takenAt;
+
+    expect(takenAt(body.id)).toBe('2025-04-03T03:00:00.000Z');
+    expect(takenAt(undated)).toBeNull();
+  });
+
   /** What the face worker writes for one face, in a new group unless one is given. */
   async function addFace(photoId: string, groupId?: string) {
     const faceId = randomUUID();

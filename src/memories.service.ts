@@ -24,7 +24,7 @@ const plausibleDate = (value?: string) => {
   return date && date.getUTCFullYear() >= 1900 && date.getTime() <= Date.now() + 86_400_000 ? date : null;
 };
 
-type PhotoRow = { id: string; width: number; height: number; created_at: Date; event_id: string | null };
+type PhotoRow = { id: string; width: number; height: number; created_at: Date; taken_at: Date | null; event_id: string | null };
 type EventRow = {
   id: string; name: string; year: number; description: string | null;
   photo_count: number; cover_photo_id: string | null;
@@ -84,7 +84,7 @@ export class MemoriesService {
     const face = faceId ?? null;
     const event = eventId ?? null;
     const rows = await this.db.$queryRaw<PhotoRow[]>`
-      SELECT id, width, height, created_at, event_id FROM silsilah_memory.photo
+      SELECT id, width, height, created_at, taken_at, event_id FROM silsilah_memory.photo
       WHERE uploaded_at IS NOT NULL AND deleted_at IS NULL
         AND (${after}::uuid IS NULL OR (created_at, id) <
           (SELECT created_at, id FROM silsilah_memory.photo WHERE id = ${after}::uuid))
@@ -104,6 +104,7 @@ export class MemoriesService {
       width: row.width,
       height: row.height,
       createdAt: row.created_at.toISOString(),
+      takenAt: row.taken_at?.toISOString() ?? null,
       eventId: row.event_id,
       url: await this.storage.readUrl(photoKey(row.id)),
       thumbnailUrl: await this.storage.readUrl(thumbnailKey(row.id)),
