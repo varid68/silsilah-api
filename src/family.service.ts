@@ -27,7 +27,7 @@ export class FamilyService {
   private async loadGraph(): Promise<FamilyGraph> {
     const datasetId = process.env.DATASET_ID ?? 'asrori';
     const where = { datasetId, active: true };
-    const [dataset, people, branches, unions, links] = await this.prisma.$transaction([
+    const [dataset, people, branches, unions, links, deathDateRows] = await this.prisma.$transaction([
       this.prisma.dataset.findUnique({ where: { id: datasetId } }),
       this.prisma.person.findMany({ where, orderBy: { id: 'asc' } }),
       this.prisma.branch.findMany({ where, orderBy: { position: 'asc' } }),
@@ -41,8 +41,17 @@ export class FamilyService {
         },
       }),
       this.prisma.childLink.findMany({ where, orderBy: { position: 'asc' } }),
+      this.prisma.$queryRaw<Array<{ personId: string; day: number; month: number; year: number | null }>>`
+        SELECT d.person_id AS "personId", d.day, d.month, d.year
+        FROM silsilah_haul.death_date d
+        JOIN "Person" p ON p.id = d.person_id
+        WHERE p."datasetId" = ${datasetId} AND p.active
+      `,
     ], { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
     if (!dataset) throw new ServiceUnavailableException('Data keluarga belum diimpor.');
+    const deathDates = new Map(deathDateRows.map(row => [
+      row.personId, { day: row.day, month: row.month, year: row.year },
+    ]));
     const graph: FamilyGraph = {
       dataset: {
         id: dataset.id, title: dataset.title, notes: dataset.notes,
@@ -54,6 +63,7 @@ export class FamilyService {
         domicileCity: p.domicileCity,
         role: p.role, branchId: p.branchId, sourceLabel: p.sourceLabel,
         sourcePath: p.sourcePath, annotations: p.annotations,
+        deathDate: deathDates.get(p.id),
       })),
       branches: branches.map(b => ({
         id: b.id, anchorId: b.anchorId, sourceFamilyId: b.sourceFamilyId, position: b.position,

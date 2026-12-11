@@ -86,6 +86,27 @@ npx tsx scripts/set-account-password.ts keluarga-2
 Skrip menanyakan kata sandi baru tanpa menampilkannya dan mengakhiri semua sesi
 akun itu.
 
+## Tanggal wafat (Hijriah)
+
+Tanggal wafat disimpan dalam Hijriah di `silsilah_haul.death_date` (`person_id`, `day`
+1–30, `month` 1–12, `year` boleh kosong, 1300–1500), terpisah dari tabel `Person`
+supaya tidak tertimpa impor keluarga. `GET /api/v1/tree` menyertakan
+`deathDate: { day, month, year }` pada anggota yang tanggalnya sudah diisi. Skema ini
+privat untuk API: jangan ditambahkan ke skema yang diekspos Data API Supabase.
+
+Mengisi dari daftar CSV (`data/tanggal-wafat.csv`, kolom `person_id, nama, cabang,
+generasi, keterangan, tanggal, bulan, tahun_h`; baris tanpa tanggal dan bulan dilewati):
+
+```sh
+npm run data:death-dates                 # pratinjau, tanpa menulis; cek terhadap data/silsilah-keluarga.json
+npm run data:death-dates -- --apply      # tulis ke database (DIRECT_URL admin); cek terhadap database
+npm run data:death-dates -- --file path/lain.csv
+```
+
+Impor hanya menambah atau mengganti baris yang ada di CSV; menghapus tanggal dilakukan
+langsung di database. Urutan rilis: **jalankan migrasi dulu** (`npm run db:migrate`),
+baru deploy API, karena `GET /api/v1/tree` membaca tabel ini.
+
 ## Memori (foto keluarga)
 
 Ada dua peran akun, disimpan di `silsilah_auth.contact_account.can_manage`:

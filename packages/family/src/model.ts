@@ -1,10 +1,18 @@
 export type PersonRole = 'FOUNDER' | 'ANCHOR' | 'MEMBER' | 'PARTNER';
 export type RelationshipKind = 'SOURCE_BRANCH' | 'SOURCE_GROUP';
 
+/** A Hijri date. The year is null when it is not recorded. */
+export interface HijriDate {
+  day: number;
+  month: number;
+  year: number | null;
+}
+
 export interface Person {
   id: string;
   name: string;
   domicileCity?: string | null;
+  deathDate?: HijriDate | null;
   searchName: string;
   generation: number;
   role: PersonRole;

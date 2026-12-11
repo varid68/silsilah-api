@@ -1,0 +1,85 @@
+import 'reflect-metadata';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { createHash } from 'node:crypto';
+import { INestApplication } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import { PrismaClient } from '@prisma/client';
+import request from 'supertest';
+import { normalizeSource } from '@silsilah/family/import';
+import { persistImport } from '../scripts/persist-import';
+import { saveDeathDates } from '../scripts/death-dates';
+import { AppModule } from '../src/app.module';
+import { setupApp } from '../src/setup';
+
+const source = JSON.parse(readFileSync(resolve(__dirname, '../../../data/silsilah-keluarga.json'), 'utf8'));
+
+describe('Death dates with the real runtime database role', () => {
+  let admin: PrismaClient;
+  let app: INestApplication;
+  let deceasedId: string;
+  let otherId: string;
+
+  const saved = () => admin.$queryRaw<Array<{ person_id: string; day: number; month: number; year: number | null }>>`
+    SELECT person_id, day, month, year FROM silsilah_haul.death_date ORDER BY person_id`;
+
+  beforeAll(async () => {
+    if (process.env.ALLOW_TEST_DB !== 'true' || !process.env.DIRECT_URL?.includes('/silsilah_test_')) {
+      throw new Error('Run npm run test:integration; do not point tests at a real family database.');
+    }
+    admin = new PrismaClient({ datasources: { db: { url: process.env.DIRECT_URL } } });
+    const normalized = normalizeSource(source);
+    normalized.graph.dataset.checksum = createHash('sha256').update(JSON.stringify(source)).digest('hex');
+    await persistImport(admin, normalized);
+    [deceasedId, otherId] = normalized.graph.people.map(person => person.id);
+    await admin.$executeRaw`DELETE FROM silsilah_haul.death_date`;
+  });
+
+  afterAll(async () => {
+    if (admin) await admin.$executeRaw`DELETE FROM silsilah_haul.death_date`;
+    await app?.close();
+    await admin?.$disconnect();
+  });
+
+  test('the table only accepts a real Hijri day, month and year', async () => {
+    const insert = (day: number, month: number, year: number | null) => admin.$executeRaw`
+      INSERT INTO silsilah_haul.death_date (person_id, day, month, year)
+      VALUES (${deceasedId}, ${day}::smallint, ${month}::smallint, ${year}::smallint)`;
+
+    await expect(insert(31, 7, 1440)).rejects.toThrow();
+    await expect(insert(10, 13, 1440)).rejects.toThrow();
+    await expect(insert(10, 7, 144)).rejects.toThrow();
+    await expect(admin.$executeRaw`
+      INSERT INTO silsilah_haul.death_date (person_id, day, month)
+      VALUES ('nobody', 10::smallint, 7::smallint)`).rejects.toThrow();
+    expect(await saved()).toEqual([]);
+  });
+
+  test('saving adds a date, replaces it, and keeps one without a year', async () => {
+    await saveDeathDates(admin, [{ personId: deceasedId, name: 'x', day: 29, month: 3, year: 1443 }]);
+    await saveDeathDates(admin, [
+      { personId: deceasedId, name: 'x', day: 10, month: 7, year: 1440 },
+      { personId: otherId, name: 'y', day: 27, month: 7, year: null },
+    ]);
+
+    expect(await saved()).toEqual([
+      { person_id: deceasedId, day: 10, month: 7, year: 1440 },
+      { person_id: otherId, day: 27, month: 7, year: null },
+    ].sort((a, b) => (a.person_id < b.person_id ? -1 : 1)));
+  });
+
+  test('the family graph carries the date for those who have one', async () => {
+    const module = await Test.createTestingModule({ imports: [AppModule] }).compile();
+    app = module.createNestApplication();
+    setupApp(app);
+    await app.init();
+
+    const { body } = await request(app.getHttpServer()).get('/api/v1/tree').expect(200);
+    const person = (id: string) => body.people.find((item: { id: string }) => item.id === id);
+
+    expect(person(deceasedId).deathDate).toEqual({ day: 10, month: 7, year: 1440 });
+    expect(person(otherId).deathDate).toEqual({ day: 27, month: 7, year: null });
+    const third = body.people.find((item: { id: string }) => item.id !== deceasedId && item.id !== otherId);
+    expect(third.deathDate).toBeUndefined();
+  });
+});
