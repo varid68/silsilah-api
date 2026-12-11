@@ -3,6 +3,7 @@ import { APP_GUARD } from '@nestjs/core';
 import { AppShareController } from './app-share.controller';
 import { ContactAuthController } from './contact-auth.controller';
 import { ContactAuthService } from './contact-auth.service';
+import { CorrectionsController } from './corrections.controller';
 import { FamilyController } from './family.controller';
 import { FamilyService } from './family.service';
 import { HealthController } from './health.controller';
@@ -14,7 +15,8 @@ import { ReadAccessGuard } from './read-access.guard';
 
 @Module({
   controllers: [
-    AppShareController, ContactAuthController, FamilyController, HealthController, MemoriesController,
+    AppShareController, ContactAuthController, CorrectionsController, FamilyController, HealthController,
+    MemoriesController,
   ],
   providers: [
     PrismaService, FamilyService, ContactAuthService, MemoriesService, PhotoStorageService,
