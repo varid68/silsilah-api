@@ -22,7 +22,8 @@ from insightface.app import FaceAnalysis
 MODEL_NAME = 'buffalo_l'
 # Three sizes: close-up faces, normal photos, and small faces in group photos.
 DETECTION_SIZES = [(128, 128), (640, 640), (1280, 1280)]
-MIN_DETECTION_SCORE = 0.6
+# Faces covered by a hand or turned away score lower, so a higher value leaves them out.
+MIN_DETECTION_SCORE = 0.75
 # Smaller faces are too blurry to tell people apart.
 MIN_FACE_PIXELS = 48
 # Cosine similarity from which two faces are taken to be the same person.
