@@ -8,11 +8,15 @@ export interface HijriDate {
   year: number | null;
 }
 
+/** The Hijri date a member died, as sent by GET /haul. */
+export interface DeathDate extends HijriDate {
+  personId: string;
+}
+
 export interface Person {
   id: string;
   name: string;
   domicileCity?: string | null;
-  deathDate?: HijriDate | null;
   searchName: string;
   generation: number;
   role: PersonRole;

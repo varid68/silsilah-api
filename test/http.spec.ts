@@ -27,6 +27,7 @@ describe('Read-only HTTP API', () => {
         summary: () => summarize(graph),
         graph: () => graph,
         list: (query: object) => members(graph, query),
+        deathDates: () => [{ personId: 'example-person', day: 10, month: 7, year: 1440 }],
         sharedPhone: (id: string) => ({ phoneNumber: id === 'example-shared' ? sharedExamplePhone : null }),
         focus: (id: string) => {
           const result = focusPerson(graph, id);
@@ -145,6 +146,22 @@ describe('Read-only HTTP API', () => {
     expect(body.person.id).toBe(id);
     expect(body.children.map((p: { name: string }) => p.name)).toEqual(['Farida Khasna', 'Farid Tanwir']);
     await request(app.getHttpServer()).get('/api/v1/tree/missing').expect(404);
+  });
+  test('death dates are sent apart from the family tree, behind the family key', async () => {
+    process.env.API_READ_TOKEN = 'test-family-key-12345678901234567890';
+    try {
+      await request(app.getHttpServer()).get('/api/v1/haul').expect(401);
+      const { body } = await request(app.getHttpServer()).get('/api/v1/haul')
+        .set('x-family-key', process.env.API_READ_TOKEN)
+        .expect(200);
+      expect(body).toEqual([{ personId: 'example-person', day: 10, month: 7, year: 1440 }]);
+      const tree = await request(app.getHttpServer()).get('/api/v1/tree')
+        .set('x-family-key', process.env.API_READ_TOKEN)
+        .expect(200);
+      expect(tree.body.people.some((person: { deathDate?: unknown }) => 'deathDate' in person)).toBe(false);
+    } finally {
+      delete process.env.API_READ_TOKEN;
+    }
   });
   test('there are no write endpoints', async () => {
     await request(app.getHttpServer()).post('/api/v1/members').send({ name: 'No' }).expect(404);

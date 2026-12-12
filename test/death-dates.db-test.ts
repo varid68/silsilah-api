@@ -68,18 +68,29 @@ describe('Death dates with the real runtime database role', () => {
     ].sort((a, b) => (a.person_id < b.person_id ? -1 : 1)));
   });
 
-  test('the family graph carries the date for those who have one', async () => {
+  test('GET /haul sends the dates, and the family graph no longer carries them', async () => {
     const module = await Test.createTestingModule({ imports: [AppModule] }).compile();
     app = module.createNestApplication();
     setupApp(app);
     await app.init();
 
-    const { body } = await request(app.getHttpServer()).get('/api/v1/tree').expect(200);
-    const person = (id: string) => body.people.find((item: { id: string }) => item.id === id);
+    const { body } = await request(app.getHttpServer()).get('/api/v1/haul').expect(200);
+    expect(body).toEqual([
+      { personId: deceasedId, day: 10, month: 7, year: 1440 },
+      { personId: otherId, day: 27, month: 7, year: null },
+    ].sort((a, b) => (a.personId < b.personId ? -1 : 1)));
 
-    expect(person(deceasedId).deathDate).toEqual({ day: 10, month: 7, year: 1440 });
-    expect(person(otherId).deathDate).toEqual({ day: 27, month: 7, year: null });
-    const third = body.people.find((item: { id: string }) => item.id !== deceasedId && item.id !== otherId);
-    expect(third.deathDate).toBeUndefined();
+    const tree = await request(app.getHttpServer()).get('/api/v1/tree').expect(200);
+    expect(tree.body.people.some((person: { deathDate?: unknown }) => 'deathDate' in person)).toBe(false);
+  });
+
+  test('a date follows the member it belongs to when that member is inactive', async () => {
+    await admin.$executeRaw`UPDATE "Person" SET active = false WHERE id = ${otherId}`;
+    try {
+      const { body } = await request(app.getHttpServer()).get('/api/v1/haul').expect(200);
+      expect(body.map((item: { personId: string }) => item.personId)).toEqual([deceasedId]);
+    } finally {
+      await admin.$executeRaw`UPDATE "Person" SET active = true WHERE id = ${otherId}`;
+    }
   });
 });

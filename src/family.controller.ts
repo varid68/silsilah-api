@@ -15,6 +15,10 @@ export class FamilyController {
   @Header('Cache-Control', 'private, max-age=30')
   tree() { return this.family.graph(); }
 
+  @Get('haul')
+  @Header('Cache-Control', 'private, max-age=30')
+  deathDates() { return this.family.deathDates(); }
+
   @Get('tree/:personId')
   focus(@Param('personId') id: string) { return this.family.focus(id); }
 

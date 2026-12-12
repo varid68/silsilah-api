@@ -90,9 +90,12 @@ akun itu.
 
 Tanggal wafat disimpan dalam Hijriah di `silsilah_haul.death_date` (`person_id`, `day`
 1–30, `month` 1–12, `year` boleh kosong, 1300–1500), terpisah dari tabel `Person`
-supaya tidak tertimpa impor keluarga. `GET /api/v1/tree` menyertakan
-`deathDate: { day, month, year }` pada anggota yang tanggalnya sudah diisi. Skema ini
-privat untuk API: jangan ditambahkan ke skema yang diekspos Data API Supabase.
+supaya tidak tertimpa impor keluarga. `GET /api/v1/haul` (kunci keluarga, tanpa login)
+mengirim daftar `{ personId, day, month, year }` untuk anggota aktif yang tanggalnya sudah
+diisi. Tanggal sengaja tidak ikut `GET /api/v1/tree`: aplikasi mengambilnya saat layar
+Kalender Haul atau detail anggota yang wafat dibuka, sehingga perubahan di database langsung
+terlihat tanpa "Muat ulang data". Skema ini privat untuk API: jangan ditambahkan ke skema
+yang diekspos Data API Supabase.
 
 Mengisi dari daftar CSV (`data/tanggal-wafat.csv`, kolom `person_id, nama, cabang,
 generasi, keterangan, tanggal, bulan, tahun_h`; baris tanpa tanggal dan bulan dilewati):
@@ -105,7 +108,7 @@ npm run data:death-dates -- --file path/lain.csv
 
 Impor hanya menambah atau mengganti baris yang ada di CSV; menghapus tanggal dilakukan
 langsung di database. Urutan rilis: **jalankan migrasi dulu** (`npm run db:migrate`),
-baru deploy API, karena `GET /api/v1/tree` membaca tabel ini.
+baru deploy API, karena `GET /api/v1/haul` membaca tabel ini.
 
 ## Memori (foto keluarga)
 
