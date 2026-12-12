@@ -4,7 +4,9 @@ Also tells the family when new photos have arrived.
 """
 import logging
 import os
+import re
 import time
+from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 import boto3
@@ -14,6 +16,7 @@ import numpy as np
 import psycopg
 from botocore.config import Config
 from firebase_admin import messaging
+from hijridate import Gregorian, Hijri
 from insightface.app import FaceAnalysis
 
 MODEL_NAME = 'buffalo_l'
@@ -31,6 +34,21 @@ POLL_SECONDS = 60
 NOTIFICATION_TOPIC = 'memori'
 # One notification per batch: sent once nobody has uploaded for this long.
 QUIET_MINUTES = 10
+
+# The app subscribes to this topic while notifications are allowed.
+HAUL_TOPIC = 'haul'
+# A haul is announced this many days ahead.
+HAUL_REMINDER_DAYS = (30, 7)
+# A reminder the worker missed (for example while it was down) is still sent this many days late.
+HAUL_LATE_DAYS = 1
+# Reminders go out between these hours, Western Indonesia Time (no daylight saving).
+HAUL_FIRST_HOUR = 7
+HAUL_LAST_HOUR = 20
+WIB = timezone(timedelta(hours=7))
+HIJRI_MONTHS = [
+    'Muharram', 'Safar', 'Rabiul Awal', 'Rabiul Akhir', 'Jumadil Awal', 'Jumadil Akhir',
+    'Rajab', "Sya'ban", 'Ramadan', 'Syawal', "Dzulqa'dah", 'Dzulhijjah',
+]
 
 log = logging.getLogger('face-worker')
 
@@ -250,6 +268,87 @@ def announce_new_photos(db, send):
             log.info('Notified about %d new photos', count)
 
 
+def hauls_due(members, today):
+    """The reminders due on this day: (days left, haul date, person id, name), nearest first.
+
+    A member who died on the 30th has the haul on the 29th in a month with only 29 days.
+    """
+    due = []
+    for days_before in HAUL_REMINDER_DAYS:
+        for late in range(HAUL_LATE_DAYS + 1):
+            days_left = days_before - late
+            haul = Gregorian.fromdate(today + timedelta(days=days_left)).to_hijri()
+            short_month = haul.day == 29 and haul.month_length() == 29
+            for person_id, name, day, month in members:
+                if month == haul.month and (day == haul.day or (short_month and day == 30)):
+                    due.append((days_before, days_left, haul, person_id, name))
+    return sorted(due, key=lambda item: (item[1], item[4]))
+
+
+def haul_message(days_left, haul, names):
+    # Names of the deceased are already shown in the app without signing in.
+    who = names[0] if len(names) == 1 else f'{names[0]} dan {len(names) - 1} lainnya'
+    return f'Haul {who} {days_left} hari lagi ({haul.day} {HIJRI_MONTHS[haul.month - 1]}).'
+
+
+def send_haul_notification(days_left, haul, names):
+    messaging.send(messaging.Message(
+        topic=HAUL_TOPIC,
+        notification=messaging.Notification(
+            title='Pengingat haul',
+            body=haul_message(days_left, haul, names),
+        ),
+        # The app opens the haul calendar when the notification is tapped.
+        data={'screen': 'Wafat'},
+    ))
+
+
+def announce_haul(db, send, now):
+    """Sends the reminders that are due today, once each, between the first and last hour."""
+    if not HAUL_FIRST_HOUR <= now.hour < HAUL_LAST_HOUR:
+        return
+    members = [
+        (person_id, re.sub(r'\s*\(W\)', '', name).strip(), day, month)
+        for person_id, name, day, month in db.execute(
+            'SELECT person_id, name, day, month FROM silsilah_haul.person_haul WHERE dataset_id = %s',
+            (os.environ.get('DATASET_ID', 'asrori'),),
+        ).fetchall()
+    ]
+    # If sending fails, nothing is marked as sent and the reminders are tried again.
+    with db.transaction():
+        announced = {}
+        for days_before, days_left, haul, person_id, name in hauls_due(members, now.date()):
+            row = db.execute(
+                """
+                INSERT INTO silsilah_haul.notice (person_id, hijri_year, days_before)
+                VALUES (%s, %s, %s) ON CONFLICT DO NOTHING RETURNING person_id
+                """,
+                (person_id, haul.year, days_before),
+            ).fetchone()
+            if row:
+                announced.setdefault((days_left, haul), []).append(name)
+        for (days_left, haul), names in announced.items():
+            send(days_left, haul, names)
+            log.info('Announced the haul of %d member(s), %d days ahead', len(names), days_left)
+
+
+def announce(db):
+    """Sends the notifications that are due. One failing does not hold back the other."""
+    try:
+        announce_new_photos(db, send_new_photos_notification)
+    except psycopg.OperationalError:
+        raise
+    except Exception:
+        log.exception('The new photos notification was not sent')
+
+    try:
+        announce_haul(db, send_haul_notification, datetime.now(WIB))
+    except psycopg.OperationalError:
+        raise
+    except Exception:
+        log.exception('The haul notification was not sent')
+
+
 def main():
     logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')
     storage = Storage()
@@ -269,12 +368,7 @@ def main():
             ) as db:
                 process_pending(db, storage, model)
                 if notify:
-                    try:
-                        announce_new_photos(db, send_new_photos_notification)
-                    except psycopg.OperationalError:
-                        raise
-                    except Exception:
-                        log.exception('The notification was not sent')
+                    announce(db)
         except psycopg.OperationalError:
             log.exception('The database is not reachable')
         time.sleep(POLL_SECONDS)

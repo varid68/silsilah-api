@@ -36,6 +36,7 @@ describe('Death dates with the real runtime database role', () => {
   });
 
   afterAll(async () => {
+    if (admin) await admin.$executeRaw`DELETE FROM silsilah_haul.notice`;
     if (admin) await admin.$executeRaw`DELETE FROM silsilah_haul.death_date`;
     await app?.close();
     await admin?.$disconnect();
@@ -92,5 +93,44 @@ describe('Death dates with the real runtime database role', () => {
     } finally {
       await admin.$executeRaw`UPDATE "Person" SET active = true WHERE id = ${otherId}`;
     }
+  });
+
+  describe('the face worker role, which sends the haul reminders', () => {
+    const asWorker = <T>(run: (tx: PrismaClient) => Promise<T>) =>
+      admin.$transaction(async tx => {
+        await tx.$executeRawUnsafe('SET LOCAL ROLE silsilah_face_worker');
+        return run(tx as PrismaClient);
+      });
+
+    test('reads the date and name of each deceased member through the view', async () => {
+      const rows = await asWorker(tx => tx.$queryRaw<Array<{ person_id: string; name: string; day: number; month: number }>>`
+        SELECT person_id, name, day, month FROM silsilah_haul.person_haul ORDER BY person_id`);
+
+      expect(rows.map(row => row.person_id).sort()).toEqual([deceasedId, otherId].sort());
+      expect(rows.find(row => row.person_id === deceasedId)).toMatchObject({ day: 10, month: 7 });
+      expect(rows.every(row => row.name.length > 0)).toBe(true);
+    });
+
+    test('leaves out members who are no longer active', async () => {
+      await admin.$executeRaw`UPDATE "Person" SET active = false WHERE id = ${otherId}`;
+      try {
+        const rows = await asWorker(tx => tx.$queryRaw<Array<{ person_id: string }>>`
+          SELECT person_id FROM silsilah_haul.person_haul`);
+        expect(rows.map(row => row.person_id)).toEqual([deceasedId]);
+      } finally {
+        await admin.$executeRaw`UPDATE "Person" SET active = true WHERE id = ${otherId}`;
+      }
+    });
+
+    test('records a reminder once, but cannot read the people table or the dates', async () => {
+      const record = () => asWorker(tx => tx.$executeRaw`
+        INSERT INTO silsilah_haul.notice (person_id, hijri_year, days_before)
+        VALUES (${deceasedId}, 1448, 7) ON CONFLICT DO NOTHING`);
+
+      expect(await record()).toBe(1);
+      expect(await record()).toBe(0);
+      await expect(asWorker(tx => tx.$queryRaw`SELECT id FROM "Person" LIMIT 1`)).rejects.toThrow();
+      await expect(asWorker(tx => tx.$queryRaw`SELECT 1 FROM silsilah_haul.death_date LIMIT 1`)).rejects.toThrow();
+    });
   });
 });

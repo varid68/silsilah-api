@@ -1,5 +1,8 @@
 """Run with: python -m unittest (inside the worker environment)."""
 import unittest
+import unittest.mock
+from contextlib import contextmanager
+from datetime import date, datetime
 from unittest.mock import MagicMock
 
 import cv2
@@ -58,6 +61,166 @@ class NotificationTest(unittest.TestCase):
         worker.announce_new_photos(self.db(0), send)
 
         send.assert_not_called()
+
+
+class FakeHaulDb:
+    """The members with a death date, and the reminders that have been sent already."""
+
+    def __init__(self, members, sent=()):
+        self.members = members
+        self.sent = set(sent)
+
+    @contextmanager
+    def transaction(self):
+        sent_before = set(self.sent)
+        try:
+            yield
+        except Exception:
+            # Like the database: nothing counts as sent when the transaction fails.
+            self.sent = sent_before
+            raise
+
+    def execute(self, sql, params=()):
+        result = MagicMock()
+        if sql.lstrip().startswith('SELECT'):
+            result.fetchall.return_value = self.members
+            return result
+        person_id, hijri_year, days_before = params
+        key = (person_id, hijri_year, days_before)
+        if key in self.sent:
+            result.fetchone.return_value = None
+        else:
+            self.sent.add(key)
+            result.fetchone.return_value = (person_id,)
+        return result
+
+
+class HaulNotificationTest(unittest.TestCase):
+    # 12 December 2026 is 3 Rajab 1448 H, so 19 December is 10 Rajab and 11 January 3 Sya'ban.
+    today = datetime(2026, 12, 12, 8, 0, tzinfo=worker.WIB)
+
+    def announce(self, members, now=None, sent=()):
+        db = FakeHaulDb(members, sent)
+        send = MagicMock()
+        worker.announce_haul(db, send, now or self.today)
+        return db, send
+
+    def test_reminds_seven_days_before_the_haul(self):
+        _, send = self.announce([('a', 'Abdul Karim', 10, 7)])
+
+        send.assert_called_once()
+        days_left, haul, names = send.call_args.args
+        self.assertEqual((days_left, haul.day, haul.month, names), (7, 10, 7, ['Abdul Karim']))
+
+    def test_reminds_thirty_days_before_the_haul(self):
+        _, send = self.announce([('a', 'Abdul Karim', 3, 8)])
+
+        self.assertEqual(send.call_args.args[0], 30)
+
+    def test_stays_quiet_on_other_days(self):
+        _, send = self.announce([('a', 'Abdul Karim', 11, 7), ('b', 'Siti Aminah', 4, 8)])
+
+        send.assert_not_called()
+
+    def test_sends_a_reminder_one_day_late_but_not_two(self):
+        members = [('a', 'Abdul Karim', 10, 7)]
+        one_day_late = datetime(2026, 12, 13, 8, 0, tzinfo=worker.WIB)
+        two_days_late = datetime(2026, 12, 14, 8, 0, tzinfo=worker.WIB)
+
+        self.assertEqual(self.announce(members, one_day_late)[1].call_args.args[0], 6)
+        self.announce(members, two_days_late)[1].assert_not_called()
+
+    def test_sends_each_reminder_only_once(self):
+        members = [('a', 'Abdul Karim', 10, 7)]
+        db, first = self.announce(members)
+        second = MagicMock()
+
+        worker.announce_haul(db, second, self.today)
+        # The day after, the same reminder is still within its late days.
+        worker.announce_haul(db, second, datetime(2026, 12, 13, 8, 0, tzinfo=worker.WIB))
+
+        first.assert_called_once()
+        second.assert_not_called()
+
+    def test_sends_the_same_reminder_again_the_next_year(self):
+        # 10 Rajab 1449 H is 8 December 2027.
+        db, _ = self.announce([('a', 'Abdul Karim', 10, 7)])
+        next_year = MagicMock()
+
+        worker.announce_haul(db, next_year, datetime(2027, 12, 1, 8, 0, tzinfo=worker.WIB))
+
+        next_year.assert_called_once()
+
+    def test_a_failed_send_is_tried_again(self):
+        members = [('a', 'Abdul Karim', 10, 7)]
+        db = FakeHaulDb(members)
+
+        with self.assertRaises(RuntimeError):
+            worker.announce_haul(db, MagicMock(side_effect=RuntimeError('FCM is down')), self.today)
+        retry = MagicMock()
+        worker.announce_haul(db, retry, self.today)
+
+        retry.assert_called_once()
+
+    def test_members_with_the_same_date_share_one_notification(self):
+        members = [('a', 'Yusuf Musyadad', 10, 7), ('b', 'Khunayati', 10, 7), ('c', 'Slamet', 10, 7)]
+        _, send = self.announce(members)
+
+        send.assert_called_once()
+        self.assertEqual(send.call_args.args[2], ['Khunayati', 'Slamet', 'Yusuf Musyadad'])
+
+    def test_sends_one_notification_for_each_distance(self):
+        _, send = self.announce([('a', 'Abdul Karim', 10, 7), ('b', 'Siti Aminah', 3, 8)])
+
+        self.assertEqual(sorted(call.args[0] for call in send.call_args_list), [7, 30])
+
+    def test_a_death_on_the_30th_has_the_haul_on_the_29th_of_a_short_month(self):
+        # 29 Rabiul Awal 1448 H (a month of 29 days) is 11 September 2026.
+        september = datetime(2026, 9, 4, 8, 0, tzinfo=worker.WIB)
+
+        _, send = self.announce([('a', 'Abdul Karim', 30, 3)], september)
+
+        self.assertEqual(send.call_args.args[1].day, 29)
+
+    def test_a_death_on_the_30th_is_not_reminded_on_the_29th_of_a_long_month(self):
+        # 29 Rajab 1448 H (a month of 30 days) is 7 January 2027.
+        _, send = self.announce([('a', 'Abdul Karim', 30, 7)], datetime(2026, 12, 31, 8, 0, tzinfo=worker.WIB))
+
+        send.assert_not_called()
+
+    def test_sends_only_between_seven_in_the_morning_and_eight_in_the_evening(self):
+        members = [('a', 'Abdul Karim', 10, 7)]
+        too_early = datetime(2026, 12, 12, 6, 59, tzinfo=worker.WIB)
+        too_late = datetime(2026, 12, 12, 20, 0, tzinfo=worker.WIB)
+
+        self.announce(members, too_early)[1].assert_not_called()
+        self.announce(members, too_late)[1].assert_not_called()
+
+    def test_removes_the_deceased_mark_from_the_name(self):
+        _, send = self.announce([('a', 'Abdul Karim (W)', 10, 7)])
+
+        self.assertEqual(send.call_args.args[2], ['Abdul Karim'])
+
+    def test_the_message_names_the_member_and_the_date(self):
+        haul = worker.Hijri(1448, 7, 10)
+
+        self.assertEqual(
+            worker.haul_message(7, haul, ['Abdul Karim']),
+            'Haul Abdul Karim 7 hari lagi (10 Rajab).',
+        )
+        self.assertEqual(
+            worker.haul_message(30, haul, ['Abdul Karim', 'Siti Aminah', 'Slamet']),
+            'Haul Abdul Karim dan 2 lainnya 30 hari lagi (10 Rajab).',
+        )
+
+    def test_the_notification_opens_the_haul_calendar(self):
+        with unittest.mock.patch.object(worker, 'messaging') as messaging:
+            worker.send_haul_notification(7, worker.Hijri(1448, 7, 10), ['Abdul Karim'])
+
+        message = messaging.Message.call_args.kwargs
+        self.assertEqual(message['topic'], 'haul')
+        self.assertEqual(message['data'], {'screen': 'Wafat'})
+        messaging.send.assert_called_once()
 
 
 if __name__ == '__main__':

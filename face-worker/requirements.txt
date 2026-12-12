@@ -5,3 +5,4 @@ opencv-python==4.10.0.84
 boto3==1.42.97
 psycopg[binary]==3.2.13
 firebase-admin==7.7.0
+hijridate==2.5.0
