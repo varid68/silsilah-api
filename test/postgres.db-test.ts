@@ -42,29 +42,47 @@ describe('Real PostgreSQL import + read-only Prisma + Nest HTTP', () => {
     expect((await persistImport(admin, data(), true)).status).toBe('imported');
     expect(await admin.person.count()).toBe(246);
   });
-  test('re-import preserves dashboard domisili changes, including an explicit empty value', async () => {
+  test('re-import never changes the domisili of people that already exist, also when the source has none', async () => {
     const [first, second, third] = data().graph.people;
     const ids = [first.id, second.id, third.id];
-    await admin.person.update({
-      where: { id: first.id }, data: { domicileCity: 'Kota Bandung', domicileAdminOverride: true },
-    });
-    await admin.person.update({
-      where: { id: second.id }, data: { domicileCity: null, domicileAdminOverride: true },
-    });
+    await admin.person.update({ where: { id: first.id }, data: { domicileCity: 'Kota Bandung' } });
+    await admin.person.update({ where: { id: second.id }, data: { domicileCity: null } });
+    await admin.person.update({ where: { id: third.id }, data: { domicileCity: 'Kota Malang' } });
     try {
       const fresh = data();
       for (const person of fresh.graph.people) {
-        if (ids.includes(person.id)) person.domicileCity = 'Kota Surabaya';
+        if (person.id === first.id) person.domicileCity = 'Kota Surabaya';
+        if (person.id === third.id) delete person.domicileCity;
+        if (person.id === second.id) person.domicileCity = 'Kota Semarang';
       }
       await persistImport(admin, fresh, true);
       const rows = await admin.person.findMany({
         where: { id: { in: ids } }, select: { id: true, domicileCity: true },
       });
       const cities = new Map(rows.map(row => [row.id, row.domicileCity]));
-      expect(ids.map(id => cities.get(id))).toEqual(['Kota Bandung', null, 'Kota Surabaya']);
+      expect(ids.map(id => cities.get(id))).toEqual(['Kota Bandung', null, 'Kota Malang']);
     } finally {
-      await admin.person.updateMany({ where: { id: { in: ids } }, data: { domicileAdminOverride: false } });
       await persistImport(admin, data(), true);
+    }
+  });
+  test('a person created by an import gets the city of the source, or none', async () => {
+    const [first] = data().graph.people;
+    const fresh = data();
+    const added = { ...fresh.graph.people.find(p => p.id === first.id)!, id: 'asrori-person-baru-uji', domicileCity: 'Kota Kediri' };
+    const { domicileCity: _city, ...sameButCity } = added;
+    const withoutCity = { ...sameButCity, id: 'asrori-person-baru-uji-2' };
+    fresh.graph.people.push(added, withoutCity);
+    fresh.provenance[added.id] = fresh.provenance[first.id];
+    fresh.provenance[withoutCity.id] = fresh.provenance[first.id];
+    try {
+      await persistImport(admin, fresh, true);
+      const rows = await admin.person.findMany({
+        where: { id: { in: [added.id, withoutCity.id] } }, select: { id: true, domicileCity: true }, orderBy: { id: 'asc' },
+      });
+      expect(rows.map(row => row.domicileCity)).toEqual(['Kota Kediri', null]);
+    } finally {
+      await persistImport(admin, data(), true);
+      await admin.person.deleteMany({ where: { id: { in: [added.id, withoutCity.id] } } });
     }
   });
   test('API searches two Zaenuris without merging and focuses Inafah correctly', async () => {
