@@ -16,6 +16,8 @@
     "accounts:provision": "tsx scripts/provision-contact-accounts.ts",
     "data:import": "tsx scripts/import-family.ts",
     "data:death-dates": "tsx scripts/import-death-dates.ts",
+    "data:contacts-export": "tsx scripts/export-member-contacts.ts",
+    "data:contacts": "tsx scripts/import-member-contacts.ts",
     "dev:local": "tsx scripts/dev-local.ts",
     "test:integration": "tsx scripts/run-db-tests.ts"
   },
