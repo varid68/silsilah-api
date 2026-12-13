@@ -86,6 +86,47 @@ npx tsx scripts/set-account-password.ts keluarga-2
 Skrip menanyakan kata sandi baru tanpa menampilkannya dan mengakhiri semua sesi
 akun itu.
 
+## Koreksi data
+
+Anggota keluarga yang sudah masuk akun mengirim koreksi dari aplikasi (`POST /api/v1/corrections`).
+Isinya disimpan di `silsilah_feedback.correction` (status `baru`, `selesai`, `ditolak`), paling
+banyak 30 per jam. Pengurus membacanya di database, memperbaiki data keluarga, lalu mengubah status.
+
+### Notifikasi Telegram
+
+Setiap koreksi yang tersimpan juga dikirim ke Telegram supaya pengurus tahu tanpa membuka database:
+
+```
+Koreksi data baru
+
+Anggota: <nama anggota>
+Topik: Domisili
+Pesan: <isi koreksi>
+Dari: <nama pengirim>
+```
+
+Nomor HP pengirim **tidak** dikirim ke Telegram (hanya tertulis bahwa pengirim menyertakannya;
+lihat di database). Pesan dikirim sebagai teks biasa. Kegagalan Telegram tidak menggagalkan
+koreksi: pesan dilewati dan hanya jenis galatnya yang dicatat di log (token tidak pernah dicatat).
+Pengiriman ditunggu paling lama 3 detik supaya tidak dihentikan Vercel setelah jawaban dikirim.
+
+Menyalakan (sekali saja):
+
+1. Di Telegram, chat dengan `@BotFather`, kirim `/newbot`, ikuti pertanyaannya. Simpan token
+   yang diberikan. **Token itu rahasia: jangan di repo, chat, atau tangkapan layar.**
+2. Kirim pesan apa saja ke bot baru itu. Untuk grup: tambahkan bot ke grup, lalu kirim pesan
+   di grup.
+3. Cari ID chat: buka `https://api.telegram.org/bot<TOKEN>/getUpdates` di browser, lalu cari
+   `"chat":{"id":...}`. ID grup biasanya negatif (`-100...`). Jangan membagikan alamat itu karena
+   memuat token.
+4. Di Vercel: Project → Settings → Environment Variables, tambahkan `TELEGRAM_BOT_TOKEN` dan
+   `TELEGRAM_CHAT_ID` untuk Production, lalu **Redeploy** (perubahan variabel baru berlaku pada
+   deploy berikutnya).
+5. Uji: kirim satu koreksi dari aplikasi; pesan muncul di chat dalam beberapa detik.
+
+Jika salah satu variabel kosong, notifikasi mati dan koreksi tetap tersimpan seperti biasa.
+Untuk mematikan, hapus salah satunya lalu Redeploy.
+
 ## Tanggal wafat (Hijriah)
 
 Tanggal wafat disimpan dalam Hijriah di `silsilah_haul.death_date` (`person_id`, `day`

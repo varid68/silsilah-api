@@ -81,6 +81,82 @@ describe('Corrections with the real runtime database role', () => {
     }]);
   });
 
+  describe('the Telegram message to the family manager', () => {
+    const telegramBefore = { token: process.env.TELEGRAM_BOT_TOKEN, chat: process.env.TELEGRAM_CHAT_ID };
+    let fetchMock: jest.SpiedFunction<typeof fetch>;
+    const sent = () => fetchMock.mock.calls.map(([, init]) => JSON.parse(String(init?.body)));
+
+    beforeEach(() => {
+      process.env.TELEGRAM_BOT_TOKEN = '123456:test-token';
+      process.env.TELEGRAM_CHAT_ID = '-1001234567890';
+      fetchMock = jest.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{}', { status: 200 }));
+    });
+
+    afterEach(() => {
+      jest.restoreAllMocks();
+      if (telegramBefore.token === undefined) delete process.env.TELEGRAM_BOT_TOKEN;
+      else process.env.TELEGRAM_BOT_TOKEN = telegramBefore.token;
+      if (telegramBefore.chat === undefined) delete process.env.TELEGRAM_CHAT_ID;
+      else process.env.TELEGRAM_CHAT_ID = telegramBefore.chat;
+    });
+
+    test('names the member, the topic, the message and the sender', async () => {
+      await send(correction).expect(204);
+
+      expect(sent()).toEqual([expect.objectContaining({
+        chat_id: '-1001234567890',
+        text: [
+          'Koreksi data baru', '', 'Anggota: Anggota Uji', 'Topik: Domisili',
+          'Pesan: Sekarang tinggal di Yogyakarta.', 'Dari: Budi',
+        ].join('\n'),
+      })]);
+    });
+
+    test('does not send the phone number of the sender', async () => {
+      await send({ ...correction, senderPhone: '0812 3456 7890' }).expect(204);
+
+      const [{ text }] = sent();
+      expect(text).not.toContain('0812');
+      expect(text).toContain('Pengirim menyertakan nomor HP');
+      expect(await saved()).toMatchObject([{ sender_phone: '0812 3456 7890' }]);
+    });
+
+    test('is not sent for a correction that is refused', async () => {
+      await send({ ...correction, topic: 'password' }).expect(400);
+      await send({ ...correction, memberId: 'tidak-ada' }).expect(404);
+      await post(correction).expect(401);
+
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    test('is not sent when the limit of an hour has been reached', async () => {
+      await admin.$executeRaw`
+        INSERT INTO silsilah_feedback.correction (person_id, person_name, topic, message, sender_name)
+        SELECT 'correction-member', 'Anggota Uji', 'lainnya', 'isi', 'Budi' FROM generate_series(1, 30)`;
+
+      await send(correction).expect(429);
+
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    test('a failing Telegram does not stop the correction from being saved', async () => {
+      fetchMock.mockRejectedValue(new TypeError('fetch failed'));
+
+      await send(correction).expect(204);
+
+      expect(await saved()).toHaveLength(1);
+    });
+
+    test('nothing is sent without the Telegram settings', async () => {
+      delete process.env.TELEGRAM_BOT_TOKEN;
+
+      await send(correction).expect(204);
+
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(await saved()).toHaveLength(1);
+    });
+  });
+
   test('refuses wrong input and unknown members', async () => {
     await send({ ...correction, topic: 'password' }).expect(400);
     await send({ ...correction, message: '   ' }).expect(400);

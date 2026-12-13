@@ -3,8 +3,14 @@ import { Transform } from 'class-transformer';
 import { IsIn, IsOptional, IsString, Length, Matches } from 'class-validator';
 import { ContactAuthService } from './contact-auth.service';
 import { PrismaService } from './prisma.service';
+import { TelegramService } from './telegram.service';
 
 const topics = ['nama', 'hubungan', 'domisili', 'nomor_hp', 'wafat', 'lainnya'];
+
+const topicLabels: Record<string, string> = {
+  nama: 'Nama', hubungan: 'Hubungan keluarga', domisili: 'Domisili',
+  nomor_hp: 'Nomor HP', wafat: 'Wafat', lainnya: 'Lainnya',
+};
 
 // The accounts are shared, so the total is also capped to keep the table small.
 const maxPerHour = 30;
@@ -30,7 +36,11 @@ class CorrectionDto {
 
 @Controller('corrections')
 export class CorrectionsController {
-  constructor(private readonly db: PrismaService, private readonly auth: ContactAuthService) {}
+  constructor(
+    private readonly db: PrismaService,
+    private readonly auth: ContactAuthService,
+    private readonly telegram: TelegramService,
+  ) {}
 
   @Post()
   @HttpCode(204)
@@ -51,5 +61,16 @@ export class CorrectionsController {
       WHERE (SELECT count(*) FROM silsilah_feedback.correction
              WHERE created_at > now() - interval '1 hour') < ${maxPerHour}`;
     if (!saved) throw new HttpException('Terlalu banyak kiriman. Coba lagi nanti.', 429);
+
+    // The sender's phone number stays in the database and is not sent to Telegram.
+    await this.telegram.notify([
+      'Koreksi data baru',
+      '',
+      `Anggota: ${person.name}`,
+      `Topik: ${topicLabels[body.topic]}`,
+      `Pesan: ${body.message}`,
+      `Dari: ${body.senderName}`,
+      ...(body.senderPhone ? ['Pengirim menyertakan nomor HP (lihat di database).'] : []),
+    ].join('\n'));
   }
 }

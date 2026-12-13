@@ -12,6 +12,7 @@ import { MemoriesService } from './memories.service';
 import { PhotoStorageService } from './photo-storage.service';
 import { PrismaService } from './prisma.service';
 import { ReadAccessGuard } from './read-access.guard';
+import { TelegramService } from './telegram.service';
 
 @Module({
   controllers: [
@@ -19,7 +20,7 @@ import { ReadAccessGuard } from './read-access.guard';
     MemoriesController,
   ],
   providers: [
-    PrismaService, FamilyService, ContactAuthService, MemoriesService, PhotoStorageService,
+    PrismaService, FamilyService, ContactAuthService, MemoriesService, PhotoStorageService, TelegramService,
     { provide: APP_GUARD, useClass: ReadAccessGuard },
   ],
 })
