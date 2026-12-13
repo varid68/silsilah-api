@@ -82,6 +82,18 @@ describe('Real PostgreSQL import + read-only Prisma + Nest HTTP', () => {
       await admin.person.deleteMany({ where: { id: added.id } });
     }
   });
+  test('GET /cities sends the cities of active members only, with the read-only role', async () => {
+    const [first, second, third] = data().graph.people;
+    await admin.person.update({ where: { id: first.id }, data: { domicileCity: 'Jepara' } });
+    await admin.person.update({ where: { id: second.id }, data: { domicileCity: '  ' } });
+    await admin.person.update({ where: { id: third.id }, data: { domicileCity: 'Kudus', active: false } });
+    try {
+      const { body } = await request(app.getHttpServer()).get('/api/v1/cities').expect(200);
+      expect(body).toEqual([{ personId: first.id, city: 'Jepara' }]);
+    } finally {
+      await admin.person.updateMany({ where: { id: { in: [first.id, second.id, third.id] } }, data: { domicileCity: null, active: true } });
+    }
+  });
   test('API searches two Zaenuris without merging and focuses Inafah correctly', async () => {
     const search = await request(app.getHttpServer()).get('/api/v1/members?q=Zaenuri').expect(200);
     expect(search.body.total).toBe(2);

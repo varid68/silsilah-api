@@ -28,6 +28,7 @@ describe('Read-only HTTP API', () => {
         graph: () => graph,
         list: (query: object) => members(graph, query),
         deathDates: () => [{ personId: 'example-person', day: 10, month: 7, year: 1440 }],
+        cities: () => [{ personId: 'example-person', city: 'Jepara' }],
         sharedPhone: (id: string) => ({ phoneNumber: id === 'example-shared' ? sharedExamplePhone : null }),
         focus: (id: string) => {
           const result = focusPerson(graph, id);
@@ -159,6 +160,18 @@ describe('Read-only HTTP API', () => {
         .set('x-family-key', process.env.API_READ_TOKEN)
         .expect(200);
       expect(tree.body.people.some((person: { deathDate?: unknown }) => 'deathDate' in person)).toBe(false);
+    } finally {
+      delete process.env.API_READ_TOKEN;
+    }
+  });
+  test('cities are sent apart from the family tree, behind the family key', async () => {
+    process.env.API_READ_TOKEN = 'test-family-key-12345678901234567890';
+    try {
+      await request(app.getHttpServer()).get('/api/v1/cities').expect(401);
+      const { body } = await request(app.getHttpServer()).get('/api/v1/cities')
+        .set('x-family-key', process.env.API_READ_TOKEN)
+        .expect(200);
+      expect(body).toEqual([{ personId: 'example-person', city: 'Jepara' }]);
     } finally {
       delete process.env.API_READ_TOKEN;
     }

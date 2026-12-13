@@ -95,6 +95,17 @@ export class FamilyService {
     `;
   }
 
+  /** The domicile city of the active members that have one, kept out of the family graph. */
+  async cities(): Promise<Array<{ personId: string; city: string }>> {
+    const datasetId = process.env.DATASET_ID ?? 'asrori';
+    return this.prisma.$queryRaw<Array<{ personId: string; city: string }>>`
+      SELECT p.id AS "personId", p."domicileCity" AS city
+      FROM "Person" p
+      WHERE p."datasetId" = ${datasetId} AND p.active AND btrim(p."domicileCity") <> ''
+      ORDER BY p.id
+    `;
+  }
+
   async focus(id: string): Promise<PersonFocus> {
     const focus = focusPerson(await this.graph(), id);
     if (!focus) throw new NotFoundException('Anggota tidak ditemukan.');
