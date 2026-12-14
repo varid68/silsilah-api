@@ -100,12 +100,12 @@ export class ContactAuthService {
   /** The signed-in account, and whether it may delete photos and name faces. */
   async account(authorization?: string) {
     await this.session(authorization);
-    const [account] = await this.db.$queryRaw<{ user_id: string; can_manage: boolean }[]>`
-      SELECT account.user_id, account.can_manage FROM silsilah_auth.contact_session AS session
+    const [account] = await this.db.$queryRaw<{ user_id: string; username: string; can_manage: boolean }[]>`
+      SELECT account.user_id, account.username, account.can_manage FROM silsilah_auth.contact_session AS session
       JOIN silsilah_auth.contact_account AS account USING (user_id)
       WHERE session.token_hash = ${readToken(authorization)}`;
     if (!account) throw invalidSession();
-    return { userId: account.user_id, canManage: account.can_manage };
+    return { userId: account.user_id, username: account.username, canManage: account.can_manage };
   }
 
   async logout(authorization?: string) {

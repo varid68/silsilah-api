@@ -118,6 +118,96 @@ describe('Memori photos with the real runtime database role', () => {
     await server().delete(`/api/v1/memories/photos/${started}`).set(as(tokens.manager)).expect(204);
   });
 
+  describe('the Telegram message about a new upload', () => {
+    const telegramBefore = { token: process.env.TELEGRAM_BOT_TOKEN, chat: process.env.TELEGRAM_CHAT_ID };
+    let fetchMock: jest.SpiedFunction<typeof fetch>;
+    const sent = () => fetchMock.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).text as string);
+
+    beforeEach(async () => {
+      // Photos of the tests before this one must not count as an upload session in progress.
+      await admin.$executeRaw`DELETE FROM silsilah_memory.photo`;
+      process.env.TELEGRAM_BOT_TOKEN = '123456:test-token';
+      process.env.TELEGRAM_CHAT_ID = '-1001234567890';
+      fetchMock = jest.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{}', { status: 200 }));
+    });
+
+    afterEach(async () => {
+      jest.restoreAllMocks();
+      await admin.$executeRaw`DELETE FROM silsilah_memory.photo`;
+      if (telegramBefore.token === undefined) delete process.env.TELEGRAM_BOT_TOKEN;
+      else process.env.TELEGRAM_BOT_TOKEN = telegramBefore.token;
+      if (telegramBefore.chat === undefined) delete process.env.TELEGRAM_CHAT_ID;
+      else process.env.TELEGRAM_CHAT_ID = telegramBefore.chat;
+    });
+
+    test('names who uploaded once the photo is complete, and nothing else', async () => {
+      await complete(tokens.uploader, await upload(tokens.uploader)).expect(204);
+
+      expect(sent()).toEqual(['Foto baru diunggah\n\nOleh: memori-uploader']);
+    });
+
+    test('tells once for a series of photos, as the app sends up to ten in a row', async () => {
+      for (let photo = 0; photo < 3; photo += 1) {
+        await complete(tokens.uploader, await upload(tokens.uploader)).expect(204);
+      }
+
+      expect(sent()).toHaveLength(1);
+    });
+
+    test('tells again once the earlier photos are older than a session', async () => {
+      await complete(tokens.uploader, await upload(tokens.uploader)).expect(204);
+      await admin.$executeRaw`UPDATE silsilah_memory.photo SET uploaded_at = now() - interval '11 minutes'`;
+
+      await complete(tokens.uploader, await upload(tokens.uploader)).expect(204);
+
+      expect(sent()).toHaveLength(2);
+    });
+
+    test('counts the sessions of each account apart', async () => {
+      await complete(tokens.uploader, await upload(tokens.uploader)).expect(204);
+      await complete(tokens.manager, await upload(tokens.manager)).expect(204);
+
+      expect(sent()).toEqual([
+        'Foto baru diunggah\n\nOleh: memori-uploader',
+        'Foto baru diunggah\n\nOleh: memori-manager',
+      ]);
+    });
+
+    test('is not sent again when the app repeats a request that already finished', async () => {
+      const id = await upload(tokens.uploader);
+      await complete(tokens.uploader, id).expect(204);
+      await admin.$executeRaw`UPDATE silsilah_memory.photo SET uploaded_at = now() - interval '11 minutes'`;
+
+      await complete(tokens.uploader, id).expect(204);
+
+      expect(sent()).toHaveLength(1);
+    });
+
+    test('is not sent for an upload that is incomplete or not the sender’s', async () => {
+      const unfinished = (await server().post('/api/v1/memories/photos').set(as(tokens.uploader)).send(newPhoto).expect(201)).body.id;
+      await complete(tokens.uploader, unfinished).expect(409);
+      await complete(tokens.manager, await upload(tokens.uploader)).expect(404);
+
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    test('a failing Telegram does not stop the photo from being saved', async () => {
+      fetchMock.mockRejectedValue(new TypeError('fetch failed'));
+
+      await complete(tokens.uploader, await upload(tokens.uploader)).expect(204);
+
+      expect((await list(tokens.uploader)).photos).toHaveLength(1);
+    });
+
+    test('nothing is sent without the Telegram settings', async () => {
+      delete process.env.TELEGRAM_BOT_TOKEN;
+
+      await complete(tokens.uploader, await upload(tokens.uploader)).expect(204);
+
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+  });
+
   test('keeps when a photo was taken, unless that date cannot be right', async () => {
     const takenAt = async (value?: string) => {
       const { body } = await server().post('/api/v1/memories/photos').set(as(tokens.uploader))

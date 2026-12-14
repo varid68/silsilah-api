@@ -127,6 +127,27 @@ Menyalakan (sekali saja):
 Jika salah satu variabel kosong, notifikasi mati dan koreksi tetap tersimpan seperti biasa.
 Untuk mematikan, hapus salah satunya lalu Redeploy.
 
+### Notifikasi Telegram untuk foto baru
+
+Bot dan chat yang sama (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`) juga memberi tahu saat ada foto
+yang **berhasil** diunggah dari aplikasi, yaitu saat `POST /memories/photos/:id/complete` lolos
+(kedua berkas sudah sampai di penyimpanan):
+
+```
+Foto baru diunggah
+
+Oleh: <nama pengguna akun>
+```
+
+- Aplikasi dapat mengirim sampai 10 foto sekaligus, jadi pesan dikirim **sekali per sesi unggah**:
+  foto pertama sebuah akun yang tidak didahului foto selesai dari akun itu dalam 10 menit terakhir.
+  Foto berikutnya dalam sesi yang sama tidak mengirim pesan lagi. Tiap akun dihitung sendiri.
+- Yang dikirim hanya nama pengguna akun. Foto, tautan foto, dan nomor HP tidak dikirim.
+- Permintaan `complete` yang diulang aplikasi untuk foto yang sudah selesai tidak mengirim pesan lagi.
+- Unggahan yang gagal (berkas belum lengkap, bukan milik pengirim) tidak mengirim pesan.
+- Kegagalan Telegram tidak menggagalkan unggahan, sama seperti pada koreksi data. Tidak ada
+  variabel baru: jika salah satu variabel di atas kosong, notifikasi ini ikut mati.
+
 ## Tanggal wafat (Hijriah)
 
 Tanggal wafat disimpan dalam Hijriah di `silsilah_haul.death_date` (`person_id`, `day`

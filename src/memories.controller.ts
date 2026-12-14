@@ -7,6 +7,7 @@ import {
 } from 'class-validator';
 import { ContactAuthService } from './contact-auth.service';
 import { MemoriesService } from './memories.service';
+import { TelegramService } from './telegram.service';
 
 // The app resizes photos before uploading, so these limits leave plenty of room.
 const maxSide = 10_000;
@@ -71,7 +72,11 @@ class PhotoEventDto {
 // starts with the session check.
 @Controller('memories')
 export class MemoriesController {
-  constructor(private readonly memories: MemoriesService, private readonly auth: ContactAuthService) {}
+  constructor(
+    private readonly memories: MemoriesService,
+    private readonly auth: ContactAuthService,
+    private readonly telegram: TelegramService,
+  ) {}
 
   // Open without a session, so the app can tell a guest that there is something to sign in for.
   // It answers with a number only.
@@ -108,8 +113,10 @@ export class MemoriesController {
   @Post('photos/:id/complete')
   @HttpCode(204)
   async complete(@Param('id', ParseUUIDPipe) id: string, @Headers('authorization') authorization?: string) {
-    const { userId } = await this.auth.account(authorization);
-    await this.memories.completeUpload(userId, id);
+    const { userId, username } = await this.auth.account(authorization);
+    const startsSession = await this.memories.completeUpload(userId, id);
+    // Nothing of the photo itself is sent: only who uploaded.
+    if (startsSession) await this.telegram.notify(`Foto baru diunggah\n\nOleh: ${username}`);
   }
 
   @Get('photos/:id/faces')

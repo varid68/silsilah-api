@@ -8,6 +8,8 @@ const pageSize = 60;
 const faceLimit = 300;
 // The face worker gives up on a photo after this many tries.
 const faceAttempts = 3;
+// Photos of one account that finish within this many minutes of each other are one upload session.
+const uploadSessionMinutes = 10;
 const photoKey = (id: string) => `photos/${id}.jpg`;
 const thumbnailKey = (id: string) => `thumbnails/${id}.jpg`;
 const faceKey = (id: string) => `faces/${id}.jpg`;
@@ -55,7 +57,11 @@ export class MemoriesService {
     return { id, uploadUrl, thumbnailUploadUrl };
   }
 
-  /** Step 2 of an upload: the photo shows in the gallery once both files really arrived. */
+  /**
+   * Step 2 of an upload: the photo shows in the gallery once both files really arrived.
+   * Answers whether this photo starts a new upload session, so the manager is told once and not
+   * for each of the ten photos the app can send in a row.
+   */
   async completeUpload(userId: string, id: string) {
     const [photo] = await this.db.$queryRaw<SizeRow[]>`
       SELECT byte_size, thumbnail_byte_size FROM silsilah_memory.photo
@@ -70,9 +76,16 @@ export class MemoriesService {
       throw new ConflictException('Unggahan belum lengkap. Coba unggah lagi.');
     }
 
-    await this.db.$executeRaw`
+    // Only the request that really completes the photo can start a session: a retry gets no row back.
+    const completed = await this.db.$queryRaw<{ starts_session: boolean }[]>`
       UPDATE silsilah_memory.photo SET uploaded_at = now()
-      WHERE id = ${id}::uuid AND uploaded_at IS NULL`;
+      WHERE id = ${id}::uuid AND uploaded_at IS NULL
+      RETURNING NOT EXISTS (
+        SELECT 1 FROM silsilah_memory.photo AS earlier
+        WHERE earlier.uploaded_by = ${userId}::uuid
+          AND earlier.uploaded_at > now() - make_interval(mins => ${uploadSessionMinutes}::int)
+      ) AS starts_session`;
+    return completed[0]?.starts_session ?? false;
   }
 
   /**
