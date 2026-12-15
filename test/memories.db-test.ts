@@ -58,6 +58,12 @@ describe('Memori photos with the real runtime database role', () => {
         generation: 1, role: 'MEMBER', sourcePath: '', annotations: [], source: {},
       },
     });
+    await admin.person.create({
+      data: {
+        id: 'memori-member-2', datasetId: 'memori-test', name: 'Anggota Dua', searchName: 'anggota dua',
+        generation: 1, role: 'MEMBER', sourcePath: '', annotations: [], source: {},
+      },
+    });
 
 
     const module = await Test.createTestingModule({ imports: [AppModule] })
@@ -205,6 +211,84 @@ describe('Memori photos with the real runtime database role', () => {
       await complete(tokens.uploader, await upload(tokens.uploader)).expect(204);
 
       expect(fetchMock).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('the Telegram message about a face name', () => {
+    const telegramBefore = { token: process.env.TELEGRAM_BOT_TOKEN, chat: process.env.TELEGRAM_CHAT_ID };
+    let fetchMock: jest.SpiedFunction<typeof fetch>;
+    let faceGroup: string;
+    let otherGroup: string;
+    const sent = () => fetchMock.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).text as string);
+    const name = (token: string, groupId: string, memberId: string | null) =>
+      server().post(`/api/v1/memories/faces/${groupId}/name`).set(as(token)).send({ memberId });
+
+    beforeEach(async () => {
+      await admin.$executeRaw`DELETE FROM silsilah_memory.photo`;
+      await admin.$executeRaw`DELETE FROM silsilah_memory.face_group`;
+      const photo = await upload(tokens.uploader);
+      await complete(tokens.uploader, photo).expect(204);
+      faceGroup = (await addFace(photo)).groupId;
+      otherGroup = (await addFace(photo)).groupId;
+      process.env.TELEGRAM_BOT_TOKEN = '123456:test-token';
+      process.env.TELEGRAM_CHAT_ID = '-1001234567890';
+      // Set after the upload above, which sends its own message.
+      fetchMock = jest.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{}', { status: 200 }));
+    });
+
+    afterEach(async () => {
+      jest.restoreAllMocks();
+      await admin.$executeRaw`DELETE FROM silsilah_memory.photo`;
+      await admin.$executeRaw`DELETE FROM silsilah_memory.face_group`;
+      if (telegramBefore.token === undefined) delete process.env.TELEGRAM_BOT_TOKEN;
+      else process.env.TELEGRAM_BOT_TOKEN = telegramBefore.token;
+      if (telegramBefore.chat === undefined) delete process.env.TELEGRAM_CHAT_ID;
+      else process.env.TELEGRAM_CHAT_ID = telegramBefore.chat;
+    });
+
+    test('tells which member a face was named after, and by whom', async () => {
+      await name(tokens.manager, faceGroup, 'memori-member').expect(200, { id: faceGroup });
+
+      expect(sent()).toEqual(['Wajah diberi nama\n\nAnggota: Anggota Uji\nOleh: memori-manager']);
+    });
+
+    test('tells which name was removed', async () => {
+      await name(tokens.manager, faceGroup, 'memori-member').expect(200);
+      await name(tokens.manager, faceGroup, null).expect(200, { id: faceGroup });
+
+      expect(sent()[1]).toBe('Nama wajah dihapus\n\nAnggota: Anggota Uji\nOleh: memori-manager');
+    });
+
+    test('mentions the earlier name when a face is named again', async () => {
+      await name(tokens.manager, faceGroup, 'memori-member').expect(200);
+      await name(tokens.manager, faceGroup, 'memori-member-2').expect(200);
+
+      expect(sent()[1]).toBe('Wajah diberi nama\n\nAnggota: Anggota Dua\nSebelumnya: Anggota Uji\nOleh: memori-manager');
+    });
+
+    test('is not sent when nothing changed', async () => {
+      await name(tokens.manager, faceGroup, 'memori-member').expect(200);
+      await name(tokens.manager, faceGroup, 'memori-member').expect(200);
+      await name(tokens.manager, otherGroup, null).expect(200);
+
+      expect(sent()).toHaveLength(1);
+    });
+
+    test('is not sent for a request that is refused', async () => {
+      await name(tokens.uploader, faceGroup, 'memori-member').expect(403);
+      await name(tokens.manager, faceGroup, 'no-such-member').expect(404);
+      await name(tokens.manager, randomUUID(), 'memori-member').expect(404);
+
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    test('a failing Telegram does not stop the name from being saved', async () => {
+      fetchMock.mockRejectedValue(new TypeError('fetch failed'));
+
+      await name(tokens.manager, faceGroup, 'memori-member').expect(200);
+
+      const { faces } = (await server().get('/api/v1/memories/faces').set(as(tokens.manager)).expect(200)).body;
+      expect(faces[0].memberId).toBe('memori-member');
     });
   });
 

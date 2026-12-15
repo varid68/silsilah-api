@@ -68,6 +68,15 @@ class PhotoEventDto {
   eventId!: string | null;
 }
 
+// Only names of members, who are already public in the app: never a face picture or a photo.
+function faceNameMessage(username: string, memberName: string | null, previousName: string | null) {
+  if (memberName === null) return `Nama wajah dihapus\n\nAnggota: ${previousName ?? 'yang sudah tidak ada'}\nOleh: ${username}`;
+  const lines = ['Wajah diberi nama', '', `Anggota: ${memberName}`];
+  if (previousName) lines.push(`Sebelumnya: ${previousName}`);
+  lines.push(`Oleh: ${username}`);
+  return lines.join('\n');
+}
+
 // Family photos are only for signed-in accounts: every route that gives out photos or faces
 // starts with the session check.
 @Controller('memories')
@@ -140,8 +149,11 @@ export class MemoriesController {
     @Body() body: FaceNameDto,
     @Headers('authorization') authorization?: string,
   ) {
-    await this.requireManager(authorization);
-    return this.memories.nameFace(id, body.memberId);
+    const { username } = await this.requireManager(authorization);
+    const { changed, memberName, previousName, ...listed } = await this.memories.nameFace(id, body.memberId);
+    // Only a name that really changed is worth a message: the app may repeat a request.
+    if (changed) await this.telegram.notify(faceNameMessage(username, memberName, previousName));
+    return listed;
   }
 
   @Post('photos/event')
@@ -159,7 +171,8 @@ export class MemoriesController {
   }
 
   private async requireManager(authorization?: string) {
-    const { canManage } = await this.auth.account(authorization);
+    const { canManage, username } = await this.auth.account(authorization);
     if (!canManage) throw new ForbiddenException('Akun ini tidak boleh mengubah foto, acara, atau nama wajah.');
+    return { username };
   }
 }

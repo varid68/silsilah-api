@@ -243,27 +243,33 @@ export class MemoriesService {
 
   /**
    * Names a person's face, or removes the name with `null`. Returns the id under
-   * which that person is now listed.
+   * which that person is now listed, and the names the controller reports.
    */
   async nameFace(faceId: string, memberId: string | null) {
     const [group] = await this.db.$queryRaw<{ member_id: string | null }[]>`
       SELECT member_id FROM silsilah_memory.face_group WHERE id = ${faceId}::uuid`;
     if (!group) throw new NotFoundException('Wajah tidak ditemukan.');
 
+    let memberName: string | null = null;
     if (memberId !== null) {
-      const member = await this.db.person.findFirst({ where: { id: memberId, active: true }, select: { id: true } });
+      const member = await this.db.person.findFirst({ where: { id: memberId, active: true }, select: { name: true } });
       if (!member) throw new NotFoundException('Anggota tidak ditemukan.');
+      memberName = member.name;
     }
+    const previous = group.member_id
+      ? await this.db.person.findUnique({ where: { id: group.member_id }, select: { name: true } })
+      : null;
 
     await this.db.$executeRaw`
       UPDATE silsilah_memory.face_group SET member_id = ${memberId}
       WHERE id = ${faceId}::uuid OR member_id = ${group.member_id}`;
 
-    if (memberId === null) return { id: faceId };
+    const change = { memberName, previousName: previous?.name ?? null, changed: group.member_id !== memberId };
+    if (memberId === null) return { id: faceId, ...change };
     const [listed] = await this.db.$queryRaw<{ id: string }[]>`
       SELECT id FROM silsilah_memory.face_group WHERE member_id = ${memberId}
       ORDER BY created_at, id LIMIT 1`;
-    return { id: listed.id };
+    return { id: listed.id, ...change };
   }
 
   /** Deletes a photo for good: its files, its face pictures and its rows. */

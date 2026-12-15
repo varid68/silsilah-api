@@ -148,6 +148,32 @@ Oleh: <nama pengguna akun>
 - Kegagalan Telegram tidak menggagalkan unggahan, sama seperti pada koreksi data. Tidak ada
   variabel baru: jika salah satu variabel di atas kosong, notifikasi ini ikut mati.
 
+### Notifikasi Telegram untuk nama wajah
+
+Bot dan chat yang sama memberi tahu saat pengurus memberi nama pada wajah atau menghapusnya
+(`POST /memories/faces/:id/name`):
+
+```
+Wajah diberi nama
+
+Anggota: <nama anggota>
+Sebelumnya: <nama lama>      (hanya jika wajah itu sudah punya nama lain)
+Oleh: <nama pengguna akun>
+```
+
+```
+Nama wajah dihapus
+
+Anggota: <nama yang dihapus>
+Oleh: <nama pengguna akun>
+```
+
+- Pesan hanya dikirim jika nama benar-benar berubah. Permintaan yang diulang, atau menghapus
+  nama dari wajah yang memang belum bernama, tidak mengirim apa pun.
+- Permintaan yang ditolak (bukan pengurus, wajah atau anggota tidak ada) tidak mengirim pesan.
+- Yang dikirim hanya nama anggota dan nama pengguna akun, tanpa gambar wajah atau foto.
+- Kegagalan Telegram tidak menggagalkan penyimpanan nama. Tidak ada variabel baru.
+
 ## Tanggal wafat (Hijriah)
 
 Tanggal wafat disimpan dalam Hijriah di `silsilah_haul.death_date` (`person_id`, `day`
