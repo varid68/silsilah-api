@@ -176,16 +176,19 @@ Oleh: <nama pengguna akun>
 
 ## Jenis kelamin anggota
 
-Kolom `Person.gender` (`male`, `female`, atau kosong bila belum diketahui) milik database: berkas
-silsilah tidak memuatnya dan impor ulang silsilah tidak mengubahnya.
+Gender ditulis di `data/silsilah-keluarga.json` pada setiap orang yang memiliki `name`, bernilai
+`male` atau `female`:
 
-```sh
-npm run data:gender-export           # tulis data/jenis-kelamin.csv (tidak menimpa berkas yang ada)
-npm run data:gender                  # pratinjau, tanpa menyentuh database
-npm run data:gender -- --apply       # tulis ke database (DIRECT_URL)
+```json
+{ "name": "Ahmad", "gender": "male", "spouse": "Siti" }
 ```
 
-Baris dengan `jenis_kelamin` kosong dilewati, jadi tidak pernah menghapus nilai yang tersimpan.
+Gender pasangan tidak ditulis: otomatis kebalikannya. `root_couple.husband` selalu `male` dan
+`root_couple.wife` selalu `female`.
+
+JSON adalah sumber utama: `npm run data:import` menimpa kolom `Person.gender`. Koreksi dilakukan di
+JSON, bukan di database. Orang yang gendernya tidak ditulis (beserta pasangannya) disimpan kosong.
+
 Jalankan migrasi (`npm run db:migrate`) **sebelum** men-deploy kode yang mengenal kolom ini: API
 membaca semua kolom `Person` dan gagal jika kolomnya belum ada.
 

@@ -1,32 +1,36 @@
-import { readMemberGenders } from '../scripts/member-gender';
+import { normalizeSource } from '@silsilah/family/import';
 
-const people = [{ id: 'first' }, { id: 'second' }, { id: 'third' }];
+const source = {
+  title: 'Uji',
+  root_couple: { husband: 'Kakek', wife: 'Nenek' },
+  notes: '',
+  families: [{
+    id: 1,
+    parents: { name: 'Anak', gender: 'female', spouse: 'Menantu' },
+    children: [
+      { name: 'Cucu', gender: 'male', spouses: [{ spouse: 'Istri pertama' }] },
+      { name: 'Cicit', spouse: 'Tanpa gender' },
+    ],
+  }],
+};
 
-describe('readMemberGenders', () => {
-  test('reads the gender and skips a row where it is left empty', () => {
-    const csv = 'person_id,nama,jenis_kelamin\nfirst,Satu,male\nsecond,Dua, female \nthird,Tiga,\n\n';
+const genders = (input: unknown) => Object.fromEntries(
+  normalizeSource(input).graph.people.map(person => [person.name, person.gender ?? null]),
+);
 
-    expect(readMemberGenders(csv, people)).toEqual({
-      rows: [{ personId: 'first', gender: 'male' }, { personId: 'second', gender: 'female' }],
-      skipped: 1,
-      errors: [],
+describe('gender in the family source', () => {
+  test('is read for blood members, and a spouse gets the other one', () => {
+    expect(genders(source)).toEqual({
+      Kakek: 'male', Nenek: 'female',
+      Anak: 'female', Menantu: 'male',
+      Cucu: 'male', 'Istri pertama': 'female',
+      Cicit: null, 'Tanpa gender': null,
     });
   });
 
-  test('collects every problem with its line', () => {
-    const csv = 'person_id,jenis_kelamin\nfirst,L\nnobody,male\nsecond,female\nsecond,male';
+  test('rejects any other value', () => {
+    const wrong = { ...source, families: [{ id: 1, parents: { name: 'Anak', gender: 'L' } }] };
 
-    expect(readMemberGenders(csv, people).errors).toEqual([
-      'Line 2: jenis_kelamin "L" must be male or female',
-      'Line 3: person_id "nobody" is not an active member',
-      'Line 5: person_id "second" appears more than once',
-    ]);
-  });
-
-  test('asks for a header it can read', () => {
-    const { rows, errors } = readMemberGenders('person_id;jenis_kelamin\nfirst;male', people);
-
-    expect(rows).toEqual([]);
-    expect(errors).toEqual([expect.stringContaining('person_id, jenis_kelamin')]);
+    expect(() => normalizeSource(wrong)).toThrow();
   });
 });

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { FamilyGraph, PersonRole } from './model';
+import type { FamilyGraph, Gender, PersonRole } from './model';
 import { assertGraph, normalizeSearch } from './selectors';
 
 export interface SourceSpouse {
@@ -12,6 +12,7 @@ export interface SourceEntry {
   id?: string;
   name: string;
   domicileCity?: string;
+  gender?: Gender;
   label?: string;
   spouse?: string;
   children?: SourceEntry[];
@@ -19,7 +20,7 @@ export interface SourceEntry {
 }
 export interface SourceFamily {
   id: number;
-  parents: { name: string; spouse?: string };
+  parents: { name: string; gender?: Gender; spouse?: string };
   children?: SourceEntry[];
   spouses?: SourceSpouse[];
 }
@@ -31,11 +32,17 @@ export interface FamilySource {
 }
 const name = z.string().min(1).max(250).refine(value => !!value.trim(), 'Empty name');
 const explicitId = z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/);
+const gender = z.enum(['male', 'female']);
+
+// Only blood members carry a gender in the source; a spouse has the other one.
+const spouseGenderOf = (member?: Gender): Gender | undefined =>
+  member && (member === 'male' ? 'female' : 'male');
 const entrySchema: z.ZodType<SourceEntry> = z.lazy(() =>
   z.object({
     id: explicitId.optional(),
     name,
     domicileCity: z.string().trim().min(1).max(100).optional(),
+    gender: gender.optional(),
     label: z.string().min(1).max(64).optional(),
     spouse: name.optional(),
     children: z.array(entrySchema).max(500).optional(),
@@ -57,7 +64,7 @@ const sourceSchema: z.ZodType<FamilySource> = z.object({
   notes: z.string().max(10000),
   families: z.array(z.object({
     id: z.number().int().positive(),
-    parents: z.object({ name, spouse: name.optional() }).strict(),
+    parents: z.object({ name, gender: gender.optional(), spouse: name.optional() }).strict(),
     children: z.array(entrySchema).max(500).optional(),
     spouses: z.array(spouseSchema).max(20).optional(),
   }).strict().refine(value => !value.spouses || (!value.parents.spouse && !value.children),
@@ -92,14 +99,17 @@ export function normalizeSource(input: unknown, datasetId = 'asrori'): Normalize
   ];
   const addPerson = (
     key: string, value: string, generation: number, branchId: string | null,
-    role: PersonRole, path: string, raw: unknown, label?: string, domicileCity?: string,
+    role: PersonRole, path: string, raw: unknown,
+    stored: { label?: string; domicileCity?: string; gender?: Gender } = {},
   ) => {
     if (generation > 12 || graph.people.length >= 10000) throw new Error('Source too large/deep');
     const id = `${datasetId}-person-${key}`;
+    const { label, domicileCity, gender } = stored;
     graph.people.push({
       id, name: value, searchName: normalizeSearch(value), generation, branchId, role,
       sourceLabel: label ?? null, sourcePath: path,
       ...(domicileCity ? { domicileCity } : {}),
+      ...(gender ? { gender } : {}),
       annotations: [...value.matchAll(/\(([^)]+)\)/g)].map(match => match[1]),
     });
     provenance[id] = raw;
@@ -137,17 +147,19 @@ export function normalizeSource(input: unknown, datasetId = 'asrori'): Normalize
       const childKey = `${key}-c-${keys[index]}`;
       const childPath = `${path}/${index}`;
       const id = addPerson(
-        childKey, child.name, generation, branchId, 'MEMBER', childPath, child, child.label, child.domicileCity,
+        childKey, child.name, generation, branchId, 'MEMBER', childPath, child,
+        { label: child.label, domicileCity: child.domicileCity, gender: child.gender },
       );
       link(unionId, id, index);
       addHousehold(child, id, childKey, childPath, generation, branchId, false);
     });
   };
   const addHousehold = (
-    entry: Pick<SourceEntry, 'spouse' | 'spouses' | 'children'>,
+    entry: Pick<SourceEntry, 'gender' | 'spouse' | 'spouses' | 'children'>,
     personId: string, key: string, path: string, generation: number,
     branchId: string, force: boolean,
   ) => {
+    const spouseGender = spouseGenderOf(entry.gender);
     if (entry.spouses) {
       const keys = entry.spouses.map((spouse, i) => spouse.id ? `id-${spouse.id}` : `s${i + 1}`);
       if (new Set(keys).size !== keys.length) throw new Error(`Duplicate spouse id at ${path}`);
@@ -156,7 +168,7 @@ export function normalizeSource(input: unknown, datasetId = 'asrori'): Normalize
         const spousePath = `${path}/spouses/${index}`;
         const partnerId = addPerson(
           `${spouseKey}-partner`, spouse.spouse, generation, branchId,
-          'PARTNER', `${spousePath}/spouse`, spouse,
+          'PARTNER', `${spousePath}/spouse`, spouse, { gender: spouseGender },
         );
         const unionId = addUnion(spouseKey, [personId, partnerId], spousePath, spouse, spouse.label);
         addChildren(spouse.children ?? [], unionId, spouseKey,
@@ -172,7 +184,7 @@ export function normalizeSource(input: unknown, datasetId = 'asrori'): Normalize
       spouseNames.forEach((value, index) => {
         const partnerId = addPerson(
           `${key}-partner-${index + 1}`, value, generation, branchId, 'PARTNER',
-          `${path}/spouse`, { rawSpouse: entry.spouse, splitIndex: index },
+          `${path}/spouse`, { rawSpouse: entry.spouse, splitIndex: index }, { gender: spouseGender },
         );
         addUnion(`${key}-s${index + 1}`, [personId, partnerId], path, entry,
           `Pasangan ${index + 1}`, 'Keterkaitan anak dengan pasangan belum dipastikan dalam sumber.');
@@ -185,7 +197,7 @@ export function normalizeSource(input: unknown, datasetId = 'asrori'): Normalize
       const partnerIds = [personId];
       if (entry.spouse) {
         partnerIds.push(addPerson(`${key}-partner`, entry.spouse, generation,
-          branchId, 'PARTNER', `${path}/spouse`, { spouse: entry.spouse }));
+          branchId, 'PARTNER', `${path}/spouse`, { spouse: entry.spouse }, { gender: spouseGender }));
       }
       const unionId = addUnion(key, partnerIds, path, entry);
       addChildren(entry.children ?? [], unionId, key, `${path}/children`, generation + 1, branchId);
@@ -193,9 +205,9 @@ export function normalizeSource(input: unknown, datasetId = 'asrori'): Normalize
   };
 
   const husband = addPerson('root-husband', source.root_couple.husband, 1,
-    null, 'FOUNDER', '/root_couple/husband', source.root_couple);
+    null, 'FOUNDER', '/root_couple/husband', source.root_couple, { gender: 'male' });
   const wife = addPerson('root-wife', source.root_couple.wife, 1,
-    null, 'FOUNDER', '/root_couple/wife', source.root_couple);
+    null, 'FOUNDER', '/root_couple/wife', source.root_couple, { gender: 'female' });
   const rootUnion = addUnion('root', [husband, wife], '/root_couple', source.root_couple,
     'Pendiri', 'Cabang mengikuti susunan sumber; hubungan biologis tiap jangkar belum diverifikasi.');
   source.families.forEach((family, index) => {
@@ -203,11 +215,12 @@ export function normalizeSource(input: unknown, datasetId = 'asrori'): Normalize
     const branchId = `${datasetId}-branch-${family.id}`;
     const path = `/families/${index}`;
     const anchorId = addPerson(`${key}-anchor`, family.parents.name, 2,
-      branchId, 'ANCHOR', `${path}/parents/name`, family.parents);
+      branchId, 'ANCHOR', `${path}/parents/name`, family.parents, { gender: family.parents.gender });
     graph.branches.push({ id: branchId, anchorId, sourceFamilyId: family.id, position: index });
     link(rootUnion, anchorId, index, true);
     addHousehold({
-      spouse: family.parents.spouse, spouses: family.spouses, children: family.children,
+      gender: family.parents.gender, spouse: family.parents.spouse,
+      spouses: family.spouses, children: family.children,
     }, anchorId, key, path, 2, branchId, true);
   });
   assertGraph(graph);

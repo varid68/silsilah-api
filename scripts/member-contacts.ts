@@ -99,27 +99,11 @@ export async function saveMemberContacts(prisma: PrismaClient, rows: MemberConta
   ]));
 }
 
-export const quote = (value: string | number) => {
+const quote = (value: string | number) => {
   const text = String(value);
   return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 };
-export const withoutDeceasedMark = (name: string) => name.replace(/\s*\(W\)\s*$/i, '').trim();
-
-/** For each partner by marriage, the name of the member they are married to. */
-export function spouseNamesOf(
-  byId: Map<string, { role: string; name: string }>,
-  unions: Array<{ partners: Array<{ personId: string }> }>,
-) {
-  const spouseOf = new Map<string, string>();
-  for (const union of unions) {
-    const ids = union.partners.map(partner => partner.personId);
-    for (const id of ids) {
-      const other = ids.find(candidate => candidate !== id && byId.has(candidate));
-      if (other && byId.get(id)?.role === 'PARTNER') spouseOf.set(id, withoutDeceasedMark(byId.get(other)!.name));
-    }
-  }
-  return spouseOf;
-}
+const withoutDeceasedMark = (name: string) => name.replace(/\s*\(W\)\s*$/i, '').trim();
 
 /**
  * The list to fill in: active members of the given generations who are alive, with the
@@ -143,7 +127,14 @@ export async function buildMemberContactList(
     return [branch.id, anchor ? withoutDeceasedMark(anchor.name) : `Cabang ${branch.sourceFamilyId}`];
   }));
 
-  const spouseOf = spouseNamesOf(byId, unions);
+  const spouseOf = new Map<string, string>();
+  for (const union of unions) {
+    const ids = union.partners.map(partner => partner.personId);
+    for (const id of ids) {
+      const other = ids.find(candidate => candidate !== id && byId.has(candidate));
+      if (other && byId.get(id)?.role === 'PARTNER') spouseOf.set(id, withoutDeceasedMark(byId.get(other)!.name));
+    }
+  }
 
   const isDeceased = (annotations: string[]) =>
     annotations.some(mark => mark.trim().toUpperCase() === 'W');

@@ -8,8 +8,8 @@ const json = (value: unknown): Prisma.InputJsonValue =>
 
 /** Atomic reconciliation: only JSON-managed rows in this dataset are archived.
  * Manual rows survive; source-owned fields are replaced by the authoritative JSON.
- * The domicile city and the gender are owned by the database: an import never reads or writes
- * them, so they can only be set in the database and a created person starts without them.
+ * The domicile city is owned by the database: an import never reads or writes it, so it can
+ * only be set in the database and a created person starts without one.
  */
 export async function persistImport(
   prisma: PrismaClient, data: NormalizedImport, force = false, timeout = 60_000,
@@ -43,8 +43,11 @@ export async function persistImport(
     // The preceding update locks the existing source rows until commit.
     for (const person of graph.people) {
       // Branches refer back to anchors: create people, then branches, then memberships.
-      const { domicileCity: _ownedByDatabase, gender: _alsoOwnedByDatabase, ...sourceFields } = person;
-      const record = { ...sourceFields, ...managed, branchId: null, source: json(provenance[person.id]) };
+      const { domicileCity: _ownedByDatabase, ...sourceFields } = person;
+      const record = {
+        ...sourceFields, ...managed, gender: person.gender ?? null, branchId: null,
+        source: json(provenance[person.id]),
+      };
       await tx.person.upsert({ where: { id: person.id }, create: record, update: record });
     }
     for (const branch of graph.branches) {
