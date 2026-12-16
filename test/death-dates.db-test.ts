@@ -102,13 +102,14 @@ describe('Death dates with the real runtime database role', () => {
         return run(tx as PrismaClient);
       });
 
-    test('reads the date and name of each deceased member through the view', async () => {
-      const rows = await asWorker(tx => tx.$queryRaw<Array<{ person_id: string; name: string; day: number; month: number }>>`
-        SELECT person_id, name, day, month FROM silsilah_haul.person_haul ORDER BY person_id`);
+    test('reads the date, name and gender of each deceased member through the view', async () => {
+      const rows = await asWorker(tx => tx.$queryRaw<Array<{ person_id: string; name: string; day: number; month: number; gender: string }>>`
+        SELECT person_id, name, day, month, gender FROM silsilah_haul.person_haul ORDER BY person_id`);
 
       expect(rows.map(row => row.person_id).sort()).toEqual([deceasedId, otherId].sort());
       expect(rows.find(row => row.person_id === deceasedId)).toMatchObject({ day: 10, month: 7 });
       expect(rows.every(row => row.name.length > 0)).toBe(true);
+      expect(rows.every(row => ['male', 'female'].includes(row.gender))).toBe(true);
     });
 
     test('leaves out members who are no longer active', async () => {

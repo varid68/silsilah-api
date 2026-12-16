@@ -38,6 +38,8 @@ QUIET_MINUTES = 10
 
 # The app subscribes to this topic while notifications are allowed.
 HAUL_TOPIC = 'haul'
+# How a member is called in the reminder. Without a gender, only the name is used.
+HAUL_TITLES = {'male': 'almarhum', 'female': 'almarhumah'}
 # A haul is announced this many days ahead.
 HAUL_REMINDER_DAYS = (30, 7)
 # A reminder the worker missed (for example while it was down) is still sent this many days late.
@@ -308,13 +310,15 @@ def announce_haul(db, send, now):
     """Sends the reminders that are due today, once each, between the first and last hour."""
     if not HAUL_FIRST_HOUR <= now.hour < HAUL_LAST_HOUR:
         return
+    rows = db.execute(
+        'SELECT person_id, name, day, month, gender FROM silsilah_haul.person_haul WHERE dataset_id = %s',
+        (os.environ.get('DATASET_ID', 'asrori'),),
+    ).fetchall()
     members = [
         (person_id, re.sub(r'\s*\(W\)', '', name).strip(), day, month)
-        for person_id, name, day, month in db.execute(
-            'SELECT person_id, name, day, month FROM silsilah_haul.person_haul WHERE dataset_id = %s',
-            (os.environ.get('DATASET_ID', 'asrori'),),
-        ).fetchall()
+        for person_id, name, day, month, _ in rows
     ]
+    titles = {person_id: HAUL_TITLES.get(gender) for person_id, _, _, _, gender in rows}
     # If sending fails, nothing is marked as sent and the reminders are tried again.
     with db.transaction():
         announced = {}
@@ -327,7 +331,9 @@ def announce_haul(db, send, now):
                 (person_id, haul.year, days_before),
             ).fetchone()
             if row:
-                announced.setdefault((days_left, haul), []).append(name)
+                title = titles[person_id]
+                called = f'{title} {name}' if title else name
+                announced.setdefault((days_left, haul), []).append(called)
         for (days_left, haul), names in announced.items():
             send(days_left, haul, names)
             log.info('Announced the haul of %d member(s), %d days ahead', len(names), days_left)

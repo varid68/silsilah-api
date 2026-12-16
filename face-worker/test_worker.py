@@ -67,7 +67,8 @@ class FakeHaulDb:
     """The members with a death date, and the reminders that have been sent already."""
 
     def __init__(self, members, sent=()):
-        self.members = members
+        # A member written without a gender has none in the database either.
+        self.members = [member if len(member) == 5 else (*member, None) for member in members]
         self.sent = set(sent)
 
     @contextmanager
@@ -201,16 +202,28 @@ class HaulNotificationTest(unittest.TestCase):
 
         self.assertEqual(send.call_args.args[2], ['Abdul Karim'])
 
+    def test_calls_a_man_almarhum_and_a_woman_almarhumah(self):
+        _, send = self.announce([
+            ('a', 'Abdul Karim (W)', 10, 7, 'male'),
+            ('b', 'Siti Aminah (W)', 10, 7, 'female'),
+            ('c', 'Slamet', 10, 7, None),
+        ])
+
+        self.assertEqual(
+            send.call_args.args[2],
+            ['almarhum Abdul Karim', 'almarhumah Siti Aminah', 'Slamet'],
+        )
+
     def test_the_message_names_the_member_and_the_date(self):
         haul = worker.Hijri(1448, 7, 10)
 
         self.assertEqual(
-            worker.haul_message(7, haul, ['Abdul Karim']),
-            'Haul Abdul Karim 7 hari lagi (10 Rajab).',
+            worker.haul_message(7, haul, ['almarhum Abdul Karim']),
+            'Haul almarhum Abdul Karim 7 hari lagi (10 Rajab).',
         )
         self.assertEqual(
-            worker.haul_message(30, haul, ['Abdul Karim', 'Siti Aminah', 'Slamet']),
-            'Haul Abdul Karim dan 2 lainnya 30 hari lagi (10 Rajab).',
+            worker.haul_message(30, haul, ['almarhumah Siti Aminah', 'Slamet', 'Yusuf']),
+            'Haul almarhumah Siti Aminah dan 2 lainnya 30 hari lagi (10 Rajab).',
         )
 
     def test_the_notification_opens_the_haul_calendar(self):

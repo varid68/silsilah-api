@@ -287,8 +287,9 @@ Tanpa variabel itu, notifikasi dimatikan dan worker tetap mencari wajah.
 
 #### Pengingat haul
 
-Worker yang sama mengirim pengingat 30 hari dan 7 hari sebelum haul ("Haul Abdul Karim 7 hari
-lagi (10 Rajab)") ke topik FCM `haul`. Aplikasi berlangganan topik itu selama notifikasi
+Worker yang sama mengirim pengingat 30 hari dan 7 hari sebelum haul ("Haul almarhum Abdul Karim
+7 hari lagi (10 Rajab)") ke topik FCM `haul`. Anggota perempuan disebut "almarhumah"; yang gendernya
+belum diisi hanya disebut namanya. Aplikasi berlangganan topik itu selama notifikasi
 diizinkan, masuk akun atau tidak. Tanggal diambil dari `silsilah_haul.person_haul` (view atas
 `death_date` dan `Person` aktif, sehingga worker tidak perlu akses ke tabel `Person`).
 
@@ -305,6 +306,9 @@ Rilis: jalankan migrasi `haul_notice` (`npm run db:migrate`), lalu bangun ulang 
 worker di VPS seperti di atas (`hijridate` ada di `requirements.txt`). Tidak ada kunci baru. Jika
 `GOOGLE_APPLICATION_CREDENTIALS` kosong, pengingat ikut dimatikan. Worker boleh dipasang sebelum
 aplikasi dirilis: belum ada yang berlangganan topiknya.
+
+Untuk sebutan almarhum/almarhumah: jalankan dulu migrasi `haul_gender`, baru bangun ulang worker.
+Worker baru membaca kolom `gender`, sehingga tanpa migrasi itu pengingat haul gagal dikirim.
 
 Foto yang gagal tiga kali dilewati (`face_attempts`). Hapus foto lewat API, bukan
 langsung di database: menghapus baris saja meninggalkan file di R2.
