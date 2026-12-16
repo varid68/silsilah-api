@@ -8,6 +8,11 @@ datasource db {
   directUrl = env("DIRECT_URL")
 }
 
+enum Gender {
+  male
+  female
+}
+
 enum PersonRole {
   FOUNDER
   ANCHOR
@@ -43,6 +48,7 @@ model Person {
   name             String
   domicileCity     String?
   domicileAdminOverride Boolean @default(false)
+  gender           Gender?
   searchName       String
   generation       Int
   role             PersonRole

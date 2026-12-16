@@ -17,7 +17,9 @@
     "data:import": "tsx scripts/import-family.ts",
     "data:death-dates": "tsx scripts/import-death-dates.ts",
     "data:contacts-export": "tsx scripts/export-member-contacts.ts",
+    "data:gender-export": "tsx scripts/export-member-gender.ts",
     "data:contacts": "tsx scripts/import-member-contacts.ts",
+    "data:gender": "tsx scripts/import-member-gender.ts",
     "dev:local": "tsx scripts/dev-local.ts",
     "test:integration": "tsx scripts/run-db-tests.ts"
   },

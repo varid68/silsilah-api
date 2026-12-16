@@ -8,8 +8,8 @@ const json = (value: unknown): Prisma.InputJsonValue =>
 
 /** Atomic reconciliation: only JSON-managed rows in this dataset are archived.
  * Manual rows survive; source-owned fields are replaced by the authoritative JSON.
- * The domicile city is owned by the database: an import never reads or writes it, so it can
- * only be set in the database and a created person starts without one.
+ * The domicile city and the gender are owned by the database: an import never reads or writes
+ * them, so they can only be set in the database and a created person starts without them.
  */
 export async function persistImport(
   prisma: PrismaClient, data: NormalizedImport, force = false, timeout = 60_000,

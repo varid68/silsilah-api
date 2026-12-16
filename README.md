@@ -174,6 +174,21 @@ Oleh: <nama pengguna akun>
 - Yang dikirim hanya nama anggota dan nama pengguna akun, tanpa gambar wajah atau foto.
 - Kegagalan Telegram tidak menggagalkan penyimpanan nama. Tidak ada variabel baru.
 
+## Jenis kelamin anggota
+
+Kolom `Person.gender` (`male`, `female`, atau kosong bila belum diketahui) milik database: berkas
+silsilah tidak memuatnya dan impor ulang silsilah tidak mengubahnya.
+
+```sh
+npm run data:gender-export           # tulis data/jenis-kelamin.csv (tidak menimpa berkas yang ada)
+npm run data:gender                  # pratinjau, tanpa menyentuh database
+npm run data:gender -- --apply       # tulis ke database (DIRECT_URL)
+```
+
+Baris dengan `jenis_kelamin` kosong dilewati, jadi tidak pernah menghapus nilai yang tersimpan.
+Jalankan migrasi (`npm run db:migrate`) **sebelum** men-deploy kode yang mengenal kolom ini: API
+membaca semua kolom `Person` dan gagal jika kolomnya belum ada.
+
 ## Tanggal wafat (Hijriah)
 
 Tanggal wafat disimpan dalam Hijriah di `silsilah_haul.death_date` (`person_id`, `day`
