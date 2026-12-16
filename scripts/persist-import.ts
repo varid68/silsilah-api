@@ -43,7 +43,7 @@ export async function persistImport(
     // The preceding update locks the existing source rows until commit.
     for (const person of graph.people) {
       // Branches refer back to anchors: create people, then branches, then memberships.
-      const { domicileCity: _ownedByDatabase, ...sourceFields } = person;
+      const { domicileCity: _ownedByDatabase, gender: _alsoOwnedByDatabase, ...sourceFields } = person;
       const record = { ...sourceFields, ...managed, branchId: null, source: json(provenance[person.id]) };
       await tx.person.upsert({ where: { id: person.id }, create: record, update: record });
     }

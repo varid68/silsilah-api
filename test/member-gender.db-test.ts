@@ -7,6 +7,8 @@ import { normalizeSource } from '@silsilah/family/import';
 import { persistImport } from '../scripts/persist-import';
 import { parseCsv } from '../scripts/death-dates';
 import { buildMemberGenderList, readMemberGenders, saveMemberGenders } from '../scripts/member-gender';
+import { FamilyService } from '../src/family.service';
+import type { PrismaService } from '../src/prisma.service';
 
 const source = JSON.parse(readFileSync(resolve(__dirname, '../../../data/silsilah-keluarga.json'), 'utf8'));
 
@@ -68,5 +70,17 @@ describe('The member list to fill in the gender', () => {
     expect([first, second, third].map(person => genderOf.get(person.id))).toEqual(['male', 'female', '']);
 
     await expect(reader.person.update({ where: { id: first.id }, data: { gender: 'female' } })).rejects.toThrow();
+  });
+
+  test('the family tree the app downloads carries the gender, or null when it is unknown', async () => {
+    const [first, second] = await admin.person.findMany({ where: { active: true }, orderBy: { id: 'asc' }, take: 2 });
+    await admin.person.update({ where: { id: first.id }, data: { gender: 'female' } });
+    await admin.person.update({ where: { id: second.id }, data: { gender: null } });
+
+    const { people } = await new FamilyService(reader as PrismaService).graph();
+
+    const genderOf = new Map(people.map(person => [person.id, person.gender]));
+    expect(genderOf.get(first.id)).toBe('female');
+    expect(genderOf.get(second.id)).toBeNull();
   });
 });

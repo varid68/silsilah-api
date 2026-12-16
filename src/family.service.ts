@@ -52,6 +52,7 @@ export class FamilyService {
       people: people.map(p => ({
         id: p.id, name: p.name, searchName: p.searchName, generation: p.generation,
         domicileCity: p.domicileCity,
+        gender: p.gender,
         role: p.role, branchId: p.branchId, sourceLabel: p.sourceLabel,
         sourcePath: p.sourcePath, annotations: p.annotations,
       })),
