@@ -6,6 +6,17 @@ import {
 } from '@silsilah/family';
 import { PrismaService } from './prisma.service';
 
+/**
+ * A family table in the schema named by DATABASE_URL, the one Prisma's own queries use.
+ * Raw SQL must name it: through the Supabase pooler the connection's search_path can fall
+ * back to `public`, which holds an old "Person" table without the newer columns.
+ */
+function familyTable(name: string): Prisma.Sql {
+  const databaseUrl = process.env.DATABASE_URL ?? '';
+  const schema = new URL(databaseUrl).searchParams.get('schema') ?? 'public';
+  return Prisma.raw(`"${schema.replaceAll('"', '""')}"."${name}"`);
+}
+
 @Injectable()
 export class FamilyService {
   private cached: { graph: FamilyGraph; expiresAt: number } | undefined;
@@ -78,7 +89,7 @@ export class FamilyService {
   async sharedPhone(personId: string): Promise<{ phoneNumber: string | null }> {
     const datasetId = process.env.DATASET_ID ?? 'asrori';
     const [row] = await this.prisma.$queryRaw<Array<{ phoneNumber: string }>>`
-      SELECT "phoneNumber" FROM "SharedPersonPhone"
+      SELECT "phoneNumber" FROM ${familyTable('SharedPersonPhone')}
       WHERE "datasetId" = ${datasetId} AND "personId" = ${personId}
     `;
     return { phoneNumber: row?.phoneNumber ?? null };
@@ -90,7 +101,7 @@ export class FamilyService {
     return this.prisma.$queryRaw<DeathDate[]>`
       SELECT d.person_id AS "personId", d.day, d.month, d.year
       FROM silsilah_haul.death_date d
-      JOIN "Person" p ON p.id = d.person_id
+      JOIN ${familyTable('Person')} p ON p.id = d.person_id
       WHERE p."datasetId" = ${datasetId} AND p.active
       ORDER BY d.person_id
     `;
@@ -101,7 +112,7 @@ export class FamilyService {
     const datasetId = process.env.DATASET_ID ?? 'asrori';
     return this.prisma.$queryRaw<Array<{ personId: string; city: string }>>`
       SELECT p.id AS "personId", p."domicileCity" AS city
-      FROM "Person" p
+      FROM ${familyTable('Person')} p
       WHERE p."datasetId" = ${datasetId} AND p.active AND btrim(p."domicileCity") <> ''
       ORDER BY p.id
     `;
