@@ -1,4 +1,4 @@
-import { childrenOf, type FamilyGraph, type Gender, type Person } from '@silsilah/family';
+import type { FamilyGraph, Gender, Person } from '@silsilah/family';
 
 /** Layout of the family tree PDF. Pure: no PDF library, so it can be tested on its own. All sizes are CSS pixels. */
 
@@ -24,6 +24,13 @@ export interface PdfLine {
   y2: number;
 }
 
+/** A short line of text; `x` is its left edge and `y` the middle of its line. */
+export interface PdfLabel {
+  x: number;
+  y: number;
+  text: string;
+}
+
 export interface TreePdfLayout {
   pageWidth: number;
   pageHeight: number;
@@ -34,17 +41,33 @@ export interface TreePdfLayout {
   nameLineHeight: number;
   boxes: PdfBox[];
   lines: PdfLine[];
+  /** "Anak dari ..." above the children of a member with more than one spouse. */
+  labels: PdfLabel[];
   counts: { anak: number; menantu: number; cucu: number; 'cucu menantu': number; cicit: number };
   headName: string;
   headDeceased: boolean;
+}
+
+/** The children a person has with one spouse (`null` when the union records no spouse). */
+interface ChildGroup {
+  spouse: Person | null;
+  children: FamilyNode[];
 }
 
 /** A person with their spouses and the descendants shown below them. */
 interface FamilyNode {
   person: Person;
   spouses: Person[];
+  /** All children, in the order of the groups. */
   children: FamilyNode[];
+  /** The same children, split by the spouse they were born to. */
+  groups: ChildGroup[];
 }
+
+/** The height of an "Anak dari ..." line, in rows of the list. */
+const LABEL_ROWS = 0.5;
+/** Room added between the top row and the children, for the line above each child of a head with two spouses. */
+const HEAD_LABEL_SPACE = 18;
 
 const A4_WIDTH = 1123;
 const A4_HEIGHT = 794;
@@ -91,20 +114,75 @@ function spousesOf(graph: FamilyGraph, personId: string): Person[] {
   return [...spouses.values()];
 }
 
+/** The children of a person, grouped by the union (so by the spouse) they were born in. */
+function childGroupsOf(graph: FamilyGraph, person: Person): { spouse: Person | null; children: Person[] }[] {
+  const peopleById = new Map(graph.people.map(member => [member.id, member]));
+  const unions = graph.unions
+    .filter(union => union.partnerIds.includes(person.id))
+    .sort((a, b) => a.position - b.position);
+  const seen = new Set<string>();
+  const groups: { spouse: Person | null; children: Person[] }[] = [];
+
+  for (const union of unions) {
+    const spouseId = union.partnerIds.find(partnerId => partnerId !== person.id);
+    const children: Person[] = [];
+    const links = graph.childLinks
+      .filter(link => link.unionId === union.id)
+      .sort((a, b) => a.position - b.position);
+
+    for (const link of links) {
+      const child = peopleById.get(link.childId);
+
+      if (child && !seen.has(child.id)) {
+        seen.add(child.id);
+        children.push(child);
+      }
+    }
+
+    if (children.length > 0) {
+      groups.push({ spouse: (spouseId && peopleById.get(spouseId)) || null, children });
+    }
+  }
+
+  return groups;
+}
+
 function buildNode(graph: FamilyGraph, person: Person, levelsLeft: number): FamilyNode {
   if (levelsLeft === 0) {
-    return { person, spouses: [], children: [] };
+    return { person, spouses: [], children: [], groups: [] };
   }
+
+  const groups = childGroupsOf(graph, person).map(group => ({
+    spouse: group.spouse,
+    children: group.children.map(child => buildNode(graph, child, levelsLeft - 1)),
+  }));
 
   return {
     person,
     spouses: spousesOf(graph, person.id),
-    children: childrenOf(graph, person.id).map(child => buildNode(graph, child, levelsLeft - 1)),
+    children: groups.flatMap(group => group.children),
+    groups,
   };
 }
 
+/** With more than one spouse it is not clear whose children are whose, so each group gets a line saying it. */
+function groupsToLabel(node: FamilyNode): ChildGroup[] {
+  return node.spouses.length > 1 ? node.groups.filter(group => group.spouse !== null) : [];
+}
+
 function rowsInColumn(child: FamilyNode): number {
-  return child.children.reduce((rows, grandchild) => rows + 1 + grandchild.children.length, 0);
+  const ownLabels = groupsToLabel(child).length * LABEL_ROWS;
+
+  return child.children.reduce(
+    (rows, grandchild) =>
+      rows + 1 + grandchild.children.length + groupsToLabel(grandchild).length * LABEL_ROWS,
+    ownLabels,
+  );
+}
+
+/** The most spouses a child or one of their children has: that row decides how wide the column is. */
+function spousesInWidestRow(child: FamilyNode): number {
+  return Math.max(child.spouses.length, ...child.children.map(grandchild => grandchild.spouses.length));
 }
 
 /**
@@ -124,7 +202,7 @@ export function buildTreePdfLayout(graph: FamilyGraph, head: Person): TreePdfLay
 
   const columnCount = children.length;
   const longestColumn = Math.max(...children.map(rowsInColumn));
-  const widestRow = Math.max(...children.map(child => 1 + child.spouses.length));
+  const widestRow = Math.max(...children.map(child => 1 + spousesInWidestRow(child)));
   const isBig = columnCount > 5 || longestColumn > 10 || widestRow > 2; // too much for A4: grow the page instead
   let pageWidth = A4_WIDTH;
   let pageHeight = A4_HEIGHT;
@@ -145,9 +223,10 @@ export function buildTreePdfLayout(graph: FamilyGraph, head: Person): TreePdfLay
   let boxHeight = 44;
   let nameFontSize = 12.5;
   let nameLineHeight = 1.15;
+  const labelSpace = groupsToLabel(root).length > 0 ? HEAD_LABEL_SPACE : 0;
   let topRowY = 268 - TOP_TRIM;
-  let childrenRowY = 338 - TOP_TRIM;
-  let listTopY = 410 - TOP_TRIM;
+  let childrenRowY = 338 - TOP_TRIM + labelSpace;
+  let listTopY = 410 - TOP_TRIM + labelSpace;
   let listPitch = 54;
 
   if (isTight) {
@@ -155,14 +234,14 @@ export function buildTreePdfLayout(graph: FamilyGraph, head: Person): TreePdfLay
     nameFontSize = 11;
     nameLineHeight = 1.12;
     topRowY = 252 - TOP_TRIM;
-    childrenRowY = 306 - TOP_TRIM;
-    listTopY = 358 - TOP_TRIM;
+    childrenRowY = 306 - TOP_TRIM + labelSpace;
+    listTopY = 358 - TOP_TRIM + labelSpace;
     listPitch = Math.floor((764 - listTopY - boxHeight) / (longestColumn - 1));
   }
 
   // Each column is as wide as its widest row (a child with two wives needs three boxes).
   const columnWidths = children.map(child => {
-    const spouseCount = child.spouses.length;
+    const spouseCount = spousesInWidestRow(child);
 
     return Math.max(columnWidth, boxOffset + (1 + spouseCount) * boxWidth + spouseCount * coupleGap);
   });
@@ -177,6 +256,7 @@ export function buildTreePdfLayout(graph: FamilyGraph, head: Person): TreePdfLay
 
   const boxes: PdfBox[] = [];
   const lines: PdfLine[] = [];
+  const labels: PdfLabel[] = [];
   const counts = { anak: 0, menantu: 0, cucu: 0, 'cucu menantu': 0, cicit: 0 };
 
   const addBox = (x: number, y: number, person: PdfPerson, width = boxWidth) => {
@@ -230,6 +310,15 @@ export function buildTreePdfLayout(graph: FamilyGraph, head: Person): TreePdfLay
     }
   });
 
+  // A head with two spouses: every child says which spouse it was born to.
+  const spouseOfChild = new Map<string, Person>();
+
+  for (const group of groupsToLabel(root)) {
+    for (const child of group.children) {
+      spouseOfChild.set(child.person.id, group.spouse as Person);
+    }
+  }
+
   const busY = (topRowY + boxHeight + childrenRowY) / 2;
   addLine(linkX, topPeople.length > 1 ? topMidY : topRowY + boxHeight, linkX, busY);
   addLine(Math.min(...childCentres, linkX), busY, Math.max(...childCentres, linkX), busY);
@@ -245,6 +334,17 @@ export function buildTreePdfLayout(graph: FamilyGraph, head: Person): TreePdfLay
     counts.menantu += child.spouses.length;
     addCouple(columnX + boxOffset, childrenRowY, child);
 
+    const birthSpouse = spouseOfChild.get(child.person.id);
+
+    if (birthSpouse) {
+      // Right of the line that comes down from the bus, above the box.
+      labels.push({
+        x: childCentres[columnIndex] + 4,
+        y: childrenRowY - 13,
+        text: `Anak dari ${displayName(birthSpouse.name)}`,
+      });
+    }
+
     if (child.children.length === 0) {
       return;
     }
@@ -254,36 +354,63 @@ export function buildTreePdfLayout(graph: FamilyGraph, head: Person): TreePdfLay
     const childMidY = childrenRowY + boxHeight / 2;
     addLine(trunkX, childMidY, columnX + boxOffset, childMidY);
 
-    let row = 0;
+    let row = 0; // a position in the list; an "Anak dari ..." line takes half a row
     let lastGrandchildMidY = childMidY;
+    let previousBottom = childrenRowY + boxHeight;
 
-    for (const grandchild of child.children) {
-      const y = listTopY + row * listPitch;
-      counts.cucu += 1;
-      counts['cucu menantu'] += grandchild.spouses.length;
-      addCouple(columnX + boxOffset, y, grandchild, true);
-      addLine(trunkX, y + boxHeight / 2, columnX + boxOffset, y + boxHeight / 2);
-      lastGrandchildMidY = y + boxHeight / 2;
-      row += 1;
+    /** Puts "Anak dari ..." in the space between the box above and the next row. */
+    const addGroupLabel = (x: number, spouse: Person) => {
+      row += LABEL_ROWS;
+      const nextTop = listTopY + row * listPitch;
+      labels.push({ x, y: (previousBottom + nextTop) / 2, text: `Anak dari ${displayName(spouse.name)}` });
+    };
 
-      if (grandchild.children.length === 0) {
-        continue;
+    const labelGroups = (node: FamilyNode) => new Set(groupsToLabel(node));
+
+    const childLabelGroups = labelGroups(child);
+
+    for (const childGroup of child.groups) {
+      if (childLabelGroups.has(childGroup) && childGroup.spouse) {
+        addGroupLabel(columnX + boxOffset, childGroup.spouse);
       }
 
-      const cicitLineX = columnX + cicitLineOffset;
-      const cicitWidth = isTight ? columnWidth - cicitBoxOffset - 4 : boxWidth;
-      let lastCicitMidY = 0;
-
-      for (const great of grandchild.children) {
-        const cicitY = listTopY + row * listPitch;
-        counts.cicit += 1;
-        addBox(columnX + cicitBoxOffset, cicitY, toPdfPerson(great.person, 'child'), cicitWidth);
-        addLine(cicitLineX, cicitY + boxHeight / 2, columnX + cicitBoxOffset, cicitY + boxHeight / 2);
-        lastCicitMidY = cicitY + boxHeight / 2;
+      for (const grandchild of childGroup.children) {
+        const y = listTopY + row * listPitch;
+        counts.cucu += 1;
+        counts['cucu menantu'] += grandchild.spouses.length;
+        addCouple(columnX + boxOffset, y, grandchild, true);
+        addLine(trunkX, y + boxHeight / 2, columnX + boxOffset, y + boxHeight / 2);
+        lastGrandchildMidY = y + boxHeight / 2;
+        previousBottom = y + boxHeight;
         row += 1;
-      }
 
-      addLine(cicitLineX, y + boxHeight, cicitLineX, lastCicitMidY);
+        if (grandchild.children.length === 0) {
+          continue;
+        }
+
+        const cicitLineX = columnX + cicitLineOffset;
+        const cicitWidth = isTight ? columnWidth - cicitBoxOffset - 4 : boxWidth;
+        const grandchildLabelGroups = labelGroups(grandchild);
+        let lastCicitMidY = 0;
+
+        for (const grandchildGroup of grandchild.groups) {
+          if (grandchildLabelGroups.has(grandchildGroup) && grandchildGroup.spouse) {
+            addGroupLabel(columnX + cicitBoxOffset, grandchildGroup.spouse);
+          }
+
+          for (const great of grandchildGroup.children) {
+            const cicitY = listTopY + row * listPitch;
+            counts.cicit += 1;
+            addBox(columnX + cicitBoxOffset, cicitY, toPdfPerson(great.person, 'child'), cicitWidth);
+            addLine(cicitLineX, cicitY + boxHeight / 2, columnX + cicitBoxOffset, cicitY + boxHeight / 2);
+            lastCicitMidY = cicitY + boxHeight / 2;
+            previousBottom = cicitY + boxHeight;
+            row += 1;
+          }
+        }
+
+        addLine(cicitLineX, y + boxHeight, cicitLineX, lastCicitMidY);
+      }
     }
 
     addLine(trunkX, childMidY, trunkX, lastGrandchildMidY);
@@ -298,6 +425,7 @@ export function buildTreePdfLayout(graph: FamilyGraph, head: Person): TreePdfLay
     nameLineHeight,
     boxes,
     lines,
+    labels,
     counts,
     headName: headPerson.name,
     headDeceased: headPerson.deceased,

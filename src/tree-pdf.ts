@@ -22,6 +22,7 @@ const COLORS = {
   female: '#c0728a',
   white: '#ffffff',
   tagline: '#5f7466',
+  caption: '#5f7466',
   rule: '#8b8f8c',
   legend: '#5b665f',
   footer: '#8a938d',
@@ -225,11 +226,21 @@ export function renderTreePdf(layout: TreePdfLayout): Promise<Buffer> {
     const textColor = isChild ? COLORS.white : COLORS.ink;
     const maxWidth = box.width - 12 - (isChild ? 0 : 2); // padding 6 on each side, plus the border of a light box
 
-    // The font shrinks only when the longest word would not fit on one line.
+    // The font shrinks when the longest word would not fit on one line, or when the name needs
+    // more lines than the box is high.
+    const maxTextHeight = layout.boxHeight - 6;
     let fontSize = layout.nameFontSize;
     document.font('name').fontSize(fontSize);
 
-    while (fontSize > 9 && Math.max(...wordsOf(box, fontSize).map(word => word.width)) > maxWidth) {
+    const fits = () => {
+      const words = wordsOf(box, fontSize);
+      const lineCount = wrapWords(words, maxWidth, document.widthOfString(' ')).length;
+      const longestWord = Math.max(...words.map(word => word.width));
+
+      return longestWord <= maxWidth && lineCount * fontSize * layout.nameLineHeight <= maxTextHeight;
+    };
+
+    while (fontSize > 9 && !fits()) {
       fontSize -= 0.25;
       document.fontSize(fontSize);
     }
@@ -320,6 +331,16 @@ export function renderTreePdf(layout: TreePdfLayout): Promise<Buffer> {
 
   for (const box of layout.boxes) {
     drawBox(box);
+  }
+
+  // "Anak dari ..." above the children of a member with more than one spouse.
+  const groupLabelSize = 10;
+  document.font('name').fontSize(groupLabelSize);
+  const groupLabelLineHeight = normalLineHeight(groupLabelSize);
+
+  for (const label of layout.labels) {
+    const baseline = baselineIn(label.y - groupLabelLineHeight / 2, groupLabelLineHeight, groupLabelSize);
+    drawText(label.text, label.x, baseline, groupLabelSize, COLORS.caption);
   }
 
   // The legend.

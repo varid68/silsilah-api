@@ -91,6 +91,75 @@ describe('tree PDF layout', () => {
   });
 });
 
+describe('tree PDF boxes', () => {
+  const overlapping = (layout: ReturnType<typeof buildTreePdfLayout>) => {
+    const found: string[] = [];
+
+    layout.boxes.forEach((first, index) => {
+      for (const second of layout.boxes.slice(index + 1)) {
+        const overlapsX = first.x < second.x + second.width && second.x < first.x + first.width;
+        const overlapsY = first.y < second.y + layout.boxHeight && second.y < first.y + layout.boxHeight;
+
+        if (overlapsX && overlapsY) {
+          found.push(`${first.person.name} / ${second.person.name}`);
+        }
+      }
+    });
+
+    return found;
+  };
+
+  test.each(['Qona', "Rif'an", 'Masufatun', 'Zaenuri', 'Abdul Muhith', "Sun'ah"])(
+    'no box of the %s branch lies on another',
+    name => {
+      expect(overlapping(buildTreePdfLayout(graph, anchorNamed(name)))).toEqual([]);
+    },
+  );
+
+  test('a grandchild with two husbands has room in its column (Zaenuri)', () => {
+    const layout = buildTreePdfLayout(graph, anchorNamed('Zaenuri'));
+    const anita = layout.boxes.find(box => box.person.name === 'Anita Rachim')!;
+    const second = layout.boxes.find(box => box.person.name === 'Saiful')!;
+    const nextColumn = layout.boxes.find(box => box.person.name === 'Zulfah')!;
+
+    expect(second.y).toBe(anita.y);
+    expect(second.x + second.width).toBeLessThan(nextColumn.x);
+  });
+});
+
+describe('tree PDF with more than one spouse', () => {
+  const labelsOf = (name: string) => buildTreePdfLayout(graph, anchorNamed(name)).labels.map(label => label.text);
+
+  test("says which wife the children of Abdul Kholiq were born to (Qona'ah)", () => {
+    const layout = buildTreePdfLayout(graph, anchorNamed('Qona'));
+    const labels = layout.labels.filter(label => label.text.includes("Sa'adah"));
+    const wulandari = layout.boxes.find(box => box.person.name === 'Wulandari')!;
+    const hasan = layout.boxes.find(box => box.person.name === 'Hasan')!;
+
+    expect(layout.labels.map(label => label.text)).not.toContain('Anak dari Yatemi'); // Yatemi has no children
+    expect(labels).toHaveLength(1);
+    // The line sits above Wulandari and Hasan, on the same column, and does not touch their boxes.
+    expect(labels[0].x).toBe(wulandari.x);
+    expect(labels[0].y).toBeLessThan(wulandari.y);
+    expect(wulandari.y).toBeLessThan(hasan.y);
+  });
+
+  test("tells the children of a head with two spouses apart (Rif'an)", () => {
+    expect(labelsOf("Rif'an")).toEqual(Array(4).fill("Anak dari Sa'adah"));
+  });
+
+  test('labels the group of each husband of a granddaughter (Zaenuri)', () => {
+    const labels = labelsOf('Zaenuri');
+
+    expect(labels).toEqual(expect.arrayContaining(['Anak dari Agus Tri W', 'Anak dari Arif Susanto', 'Anak dari Amirul Isnaini']));
+    expect(labels).not.toContain('Anak dari Saiful'); // no children
+  });
+
+  test('a member with one spouse gets no label (Hj. Masufatun)', () => {
+    expect(labelsOf('Masufatun')).toEqual([]);
+  });
+});
+
 describe('tree PDF file', () => {
   test('is one page with embedded fonts only', async () => {
     const pdf = await renderTreePdf(buildTreePdfLayout(graph, anchorNamed("Rif'an")));
