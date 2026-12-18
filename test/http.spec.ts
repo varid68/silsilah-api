@@ -130,12 +130,12 @@ describe('Read-only HTTP API', () => {
   test('health and totals', async () => {
     await request(app.getHttpServer()).get('/api/v1/health').expect(200, { status: 'ok' });
     const { body } = await request(app.getHttpServer()).get('/api/v1/family').expect(200);
-    expect(body.totalPeople).toBe(246);
+    expect(body.totalPeople).toBe(434);
   });
   test('search, filters, pagination, and validation are real', async () => {
     const { body } = await request(app.getHttpServer())
       .get('/api/v1/members').query({ q: 'Zaenuri', limit: 1 }).expect(200);
-    expect(body.total).toBe(2);
+    expect(body.total).toBe(3);
     expect(body.items).toHaveLength(1);
     await request(app.getHttpServer()).get('/api/v1/members?limit=1000').expect(400);
     await request(app.getHttpServer()).get('/api/v1/members?generation=abc').expect(400);

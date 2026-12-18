@@ -6,6 +6,8 @@ export interface SourceSpouse {
   id?: string;
   label?: string;
   spouse: string;
+  /** Person ID of a spouse listed earlier, for someone who married twice in the family. */
+  samePersonAs?: string;
   children?: SourceEntry[];
 }
 export interface SourceEntry {
@@ -55,6 +57,7 @@ const spouseSchema: z.ZodType<SourceSpouse> = z.lazy(() =>
     id: explicitId.optional(),
     label: z.string().min(1).max(64).optional(),
     spouse: name,
+    samePersonAs: z.string().min(1).max(200).optional(),
     children: z.array(entrySchema).max(500).optional(),
   }).strict(),
 );
@@ -133,6 +136,14 @@ export function normalizeSource(input: unknown, datasetId = 'asrori'): Normalize
     id: `${unionId}-child-${childId}`, unionId, childId, position,
     kind: branch ? 'SOURCE_BRANCH' : 'SOURCE_GROUP',
   });
+  // A spouse who married again inside the family stays one person.
+  const earlierPartner = (personId: string, path: string) => {
+    const partner = graph.people.find(person => person.id === personId);
+    if (partner?.role !== 'PARTNER') {
+      throw new Error(`samePersonAs at ${path} must name a spouse listed earlier`);
+    }
+    return partner.id;
+  };
   const keyFor = (entry: SourceEntry, index: number) => entry.id
     ? `id-${entry.id}`
     : entry.label ? `label-${encodeURIComponent(entry.label)}` : `pos-${index + 1}`;
@@ -166,10 +177,12 @@ export function normalizeSource(input: unknown, datasetId = 'asrori'): Normalize
       entry.spouses.forEach((spouse, index) => {
         const spouseKey = `${key}-${keys[index]}`;
         const spousePath = `${path}/spouses/${index}`;
-        const partnerId = addPerson(
-          `${spouseKey}-partner`, spouse.spouse, generation, branchId,
-          'PARTNER', `${spousePath}/spouse`, spouse, { gender: spouseGender },
-        );
+        const partnerId = spouse.samePersonAs
+          ? earlierPartner(spouse.samePersonAs, spousePath)
+          : addPerson(
+            `${spouseKey}-partner`, spouse.spouse, generation, branchId,
+            'PARTNER', `${spousePath}/spouse`, spouse, { gender: spouseGender },
+          );
         const unionId = addUnion(spouseKey, [personId, partnerId], spousePath, spouse, spouse.label);
         addChildren(spouse.children ?? [], unionId, spouseKey,
           `${spousePath}/children`, generation + 1, branchId);
