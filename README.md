@@ -192,6 +192,27 @@ JSON, bukan di database. Orang yang gendernya tidak ditulis (beserta pasangannya
 Jalankan migrasi (`npm run db:migrate`) **sebelum** men-deploy kode yang mengenal kolom ini: API
 membaca semua kolom `Person` dan gagal jika kolomnya belum ada.
 
+## PDF pohon keluarga
+
+`GET /api/v1/tree/:personId/pdf` membuat PDF satu halaman dari pohon yang dibuka di aplikasi:
+anggota itu, pasangan, dan seluruh keturunannya (anak, cucu, cicit). Membutuhkan kunci baca
+keluarga seperti endpoint lain. Respons `application/pdf` dengan `Content-Disposition: attachment`
+dan `Cache-Control: private, no-store`. Isinya hanya nama, jenis kelamin, dan tanda wafat; nomor HP,
+kota, dan tanggal haul tidak ikut.
+
+- Hanya generasi 2 sampai 4. Generasi 1 (seluruh keluarga) dan anggota tanpa keturunan tercatat
+  dijawab `422`; anggota yang tidak ada dijawab `404`. Untuk pasangan yang menikah masuk, PDF-nya
+  adalah pohon anggota yang dinikahi.
+- Halaman A4 landscape. Cabang yang sangat besar (lebih dari 5 anak, kolom lebih dari 10 baris,
+  atau anak dengan lebih dari satu pasangan) tetap satu halaman, tetapi lebih lebar dan tinggi.
+- Dibuat dengan `pdfkit` di `src/tree-pdf.ts`, tanpa browser. Layout ada di
+  `src/tree-pdf-layout.ts` dan tidak bergantung pada pdfkit. `pdfkit` dikunci di seri 0.17: seri
+  yang lebih baru memakai fontkit yang hanya ESM, yang tidak bisa dimuat oleh runtime CommonJS
+  Nest dan Jest.
+- Font Figtree dan Libre Baskerville (lisensi OFL, ada di `src/assets/fonts/`) serta gambar daun
+  disalin ke `dist/assets` oleh `nest-cli.json`. pdfkit sengaja dibuat tanpa font bawaan
+  (`font: ''`) agar tidak membaca file Helvetica dari disk.
+
 ## Tanggal wafat (Hijriah)
 
 Tanggal wafat disimpan dalam Hijriah di `silsilah_haul.death_date` (`person_id`, `day`

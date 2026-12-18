@@ -1,10 +1,14 @@
-import { Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import {
+  Injectable, NotFoundException, ServiceUnavailableException, UnprocessableEntityException,
+} from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import {
-  assertGraph, focusPerson, members, summarize,
+  assertGraph, childrenOf, focusPerson, members, summarize,
   type DeathDate, type FamilyGraph, type MemberQuery, type PersonFocus,
 } from '@silsilah/family';
 import { PrismaService } from './prisma.service';
+import { renderTreePdf } from './tree-pdf';
+import { buildTreePdfLayout, displayName } from './tree-pdf-layout';
 
 /**
  * A family table in the schema named by DATABASE_URL, the one Prisma's own queries use.
@@ -116,6 +120,30 @@ export class FamilyService {
       WHERE p."datasetId" = ${datasetId} AND p.active AND btrim(p."domicileCity") <> ''
       ORDER BY p.id
     `;
+  }
+
+  /**
+   * The PDF of the family tree a member opens in the app: that member, the spouses and every
+   * descendant. Only generations 2 to 4 have one: generation 1 is the whole family and
+   * generation 5 has no descendants.
+   */
+  async treePdf(personId: string): Promise<{ pdf: Buffer; fileName: string }> {
+    const graph = await this.graph();
+    const focus = focusPerson(graph, personId);
+    if (!focus) throw new NotFoundException('Anggota tidak ditemukan.');
+    // The tree of a spouse who married in is the tree of the member they married.
+    const head = focus.person.role === 'PARTNER'
+      ? focus.partners.find(partner => partner.role !== 'PARTNER') ?? focus.person
+      : focus.person;
+    if (head.generation < 2 || head.generation > 4) {
+      throw new UnprocessableEntityException('PDF hanya tersedia untuk keluarga generasi 2 sampai 4.');
+    }
+    if (childrenOf(graph, head.id).length === 0) {
+      throw new UnprocessableEntityException('Anggota ini belum punya keturunan tercatat.');
+    }
+    const pdf = await renderTreePdf(buildTreePdfLayout(graph, head));
+    const slug = displayName(head.name).toLowerCase().replace(/['’]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+    return { pdf, fileName: `silsilah-${slug || 'keluarga'}.pdf` };
   }
 
   async focus(id: string): Promise<PersonFocus> {

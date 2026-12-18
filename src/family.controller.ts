@@ -1,4 +1,5 @@
-import { Controller, Get, Header, Headers, Param, Query } from '@nestjs/common';
+import { Controller, Get, Header, Headers, Param, Query, Res, StreamableFile } from '@nestjs/common';
+import type { Response } from 'express';
 import { ContactAuthService } from './contact-auth.service';
 import { FamilyService } from './family.service';
 import { MemberQueryDto } from './member-query.dto';
@@ -25,6 +26,14 @@ export class FamilyController {
 
   @Get('tree/:personId')
   focus(@Param('personId') id: string) { return this.family.focus(id); }
+
+  @Get('tree/:personId/pdf')
+  @Header('Cache-Control', 'private, no-store')
+  async treePdf(@Param('personId') id: string, @Res({ passthrough: true }) response: Response) {
+    const { pdf, fileName } = await this.family.treePdf(id);
+    response.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+    return new StreamableFile(pdf, { type: 'application/pdf', length: pdf.length });
+  }
 
   @Get('members')
   list(@Query() query: MemberQueryDto) { return this.family.list(query); }
