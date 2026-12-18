@@ -41,7 +41,7 @@ export interface TreePdfLayout {
   nameLineHeight: number;
   boxes: PdfBox[];
   lines: PdfLine[];
-  /** "Anak dari ..." above the children of a member with more than one spouse. */
+  /** "Anak dari ..." above each group of children in a column whose member has more than one spouse. */
   labels: PdfLabel[];
   counts: { anak: number; menantu: number; cucu: number; 'cucu menantu': number; cicit: number };
   headName: string;
@@ -66,8 +66,6 @@ interface FamilyNode {
 
 /** The height of an "Anak dari ..." line, in rows of the list. */
 const LABEL_ROWS = 0.5;
-/** Room added between the top row and the children, for the line above each child of a head with two spouses. */
-const HEAD_LABEL_SPACE = 18;
 
 const A4_WIDTH = 1123;
 const A4_HEIGHT = 794;
@@ -223,10 +221,9 @@ export function buildTreePdfLayout(graph: FamilyGraph, head: Person): TreePdfLay
   let boxHeight = 44;
   let nameFontSize = 12.5;
   let nameLineHeight = 1.15;
-  const labelSpace = groupsToLabel(root).length > 0 ? HEAD_LABEL_SPACE : 0;
   let topRowY = 268 - TOP_TRIM;
-  let childrenRowY = 338 - TOP_TRIM + labelSpace;
-  let listTopY = 410 - TOP_TRIM + labelSpace;
+  let childrenRowY = 338 - TOP_TRIM;
+  let listTopY = 410 - TOP_TRIM;
   let listPitch = 54;
 
   if (isTight) {
@@ -234,8 +231,8 @@ export function buildTreePdfLayout(graph: FamilyGraph, head: Person): TreePdfLay
     nameFontSize = 11;
     nameLineHeight = 1.12;
     topRowY = 252 - TOP_TRIM;
-    childrenRowY = 306 - TOP_TRIM + labelSpace;
-    listTopY = 358 - TOP_TRIM + labelSpace;
+    childrenRowY = 306 - TOP_TRIM;
+    listTopY = 358 - TOP_TRIM;
     listPitch = Math.floor((764 - listTopY - boxHeight) / (longestColumn - 1));
   }
 
@@ -295,14 +292,45 @@ export function buildTreePdfLayout(graph: FamilyGraph, head: Person): TreePdfLay
     nextColumnX += width + columnGap;
   }
 
-  // The top row, centred over the children.
+  // The top row. The children hang from the line between the head and the spouse they were born to.
   const childCentres = columnXs.map(x => x + boxOffset + boxWidth / 2);
-  const linkX = (childCentres[0] + childCentres[childCentres.length - 1]) / 2; // the children hang from the link between the first two boxes
   const topMidY = topRowY + boxHeight / 2;
-  const firstTopX = topPeople.length === 1 ? linkX - TOP_BOX_WIDTH / 2 : linkX - TOP_GAP / 2 - TOP_BOX_WIDTH;
+  const linkDistance = TOP_BOX_WIDTH + TOP_GAP;
+
+  /** Where the line between top box `index` and the next one is, seen from the first top box. */
+  const linkOffset = (index: number) =>
+    topPeople.length === 1 ? TOP_BOX_WIDTH / 2 : TOP_BOX_WIDTH + TOP_GAP / 2 + index * linkDistance;
+
+  const bornToKnownSpouses =
+    root.spouses.length === 2 &&
+    root.groups.every(group => group.spouse !== null && root.spouses.some(spouse => spouse.id === group.spouse?.id));
+  let hangs: { linkIndex: number; centres: number[] }[] = [{ linkIndex: 0, centres: childCentres }];
+
+  if (bornToKnownSpouses) {
+    let nextColumn = 0;
+
+    hangs = root.groups
+      .map(group => ({
+        linkIndex: root.spouses.findIndex(spouse => spouse.id === group.spouse?.id),
+        centres: group.children.map(() => childCentres[nextColumn++]),
+      }))
+      .sort((a, b) => a.linkIndex - b.linkIndex);
+  }
+
+  let firstTopX = 0;
+
+  if (hangs.length === 2) {
+    // Both spouses have children: the head stands on the boundary between the two groups, so the two
+    // lines to the children never run into each other.
+    const boundary = (hangs[0].centres[hangs[0].centres.length - 1] + hangs[1].centres[0]) / 2;
+    firstTopX = boundary - linkDistance / 2 - linkOffset(0);
+  } else {
+    const centres = hangs[0].centres;
+    firstTopX = (centres[0] + centres[centres.length - 1]) / 2 - linkOffset(hangs[0].linkIndex);
+  }
 
   topPeople.forEach((topPerson, index) => {
-    const x = firstTopX + index * (TOP_BOX_WIDTH + TOP_GAP);
+    const x = firstTopX + index * linkDistance;
     addBox(x, topRowY, topPerson, TOP_BOX_WIDTH);
 
     if (index > 0) {
@@ -310,21 +338,17 @@ export function buildTreePdfLayout(graph: FamilyGraph, head: Person): TreePdfLay
     }
   });
 
-  // A head with two spouses: every child says which spouse it was born to.
-  const spouseOfChild = new Map<string, Person>();
-
-  for (const group of groupsToLabel(root)) {
-    for (const child of group.children) {
-      spouseOfChild.set(child.person.id, group.spouse as Person);
-    }
-  }
-
   const busY = (topRowY + boxHeight + childrenRowY) / 2;
-  addLine(linkX, topPeople.length > 1 ? topMidY : topRowY + boxHeight, linkX, busY);
-  addLine(Math.min(...childCentres, linkX), busY, Math.max(...childCentres, linkX), busY);
 
-  for (const centre of childCentres) {
-    addLine(centre, busY, centre, childrenRowY);
+  for (const hang of hangs) {
+    const linkX = firstTopX + linkOffset(hang.linkIndex);
+
+    addLine(linkX, topPeople.length > 1 ? topMidY : topRowY + boxHeight, linkX, busY);
+    addLine(Math.min(...hang.centres, linkX), busY, Math.max(...hang.centres, linkX), busY);
+
+    for (const centre of hang.centres) {
+      addLine(centre, busY, centre, childrenRowY);
+    }
   }
 
   // One column per child.
@@ -333,17 +357,6 @@ export function buildTreePdfLayout(graph: FamilyGraph, head: Person): TreePdfLay
     counts.anak += 1;
     counts.menantu += child.spouses.length;
     addCouple(columnX + boxOffset, childrenRowY, child);
-
-    const birthSpouse = spouseOfChild.get(child.person.id);
-
-    if (birthSpouse) {
-      // Right of the line that comes down from the bus, above the box.
-      labels.push({
-        x: childCentres[columnIndex] + 4,
-        y: childrenRowY - 13,
-        text: `Anak dari ${displayName(birthSpouse.name)}`,
-      });
-    }
 
     if (child.children.length === 0) {
       return;

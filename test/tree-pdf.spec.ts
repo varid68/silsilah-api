@@ -144,8 +144,50 @@ describe('tree PDF with more than one spouse', () => {
     expect(wulandari.y).toBeLessThan(hasan.y);
   });
 
-  test("tells the children of a head with two spouses apart (Rif'an)", () => {
-    expect(labelsOf("Rif'an")).toEqual(Array(4).fill("Anak dari Sa'adah"));
+  /** The x of the vertical line that leaves the top row, between two top boxes. */
+  const linkXBetween = (layout: ReturnType<typeof buildTreePdfLayout>, left: string, right: string) => {
+    const leftBox = layout.boxes.find(box => box.person.name === left)!;
+    const rightBox = layout.boxes.find(box => box.person.name === right)!;
+
+    return (leftBox.x + leftBox.width + rightBox.x) / 2;
+  };
+
+  const hangsFrom = (layout: ReturnType<typeof buildTreePdfLayout>, x: number) =>
+    layout.lines.some(line => line.x1 === x && line.x2 === x && line.y2 > line.y1);
+
+  const headOf = (name: string) => {
+    const head = graph.people.find(person => person.name.includes(name) && person.role !== 'PARTNER')!;
+
+    return buildTreePdfLayout(graph, head);
+  };
+
+  test('the children hang from the line to their mother, not from the first wife (Abdul Kholiq)', () => {
+    const layout = headOf('Abdul Kholiq');
+
+    expect(hangsFrom(layout, linkXBetween(layout, 'Abdul Kholiq', "Sa'adah"))).toBe(true);
+    expect(hangsFrom(layout, linkXBetween(layout, 'Yatemi', 'Abdul Kholiq'))).toBe(false);
+    expect(layout.labels).toEqual([]); // the line already says it
+  });
+
+  test("the children of Rif'an hang from the line to Sa'adah, the wife they were born to", () => {
+    const layout = headOf("Rif'an");
+
+    expect(hangsFrom(layout, linkXBetween(layout, "Sa'adah", "Rif'an"))).toBe(true);
+    expect(hangsFrom(layout, linkXBetween(layout, "Rif'an", 'Nasijah'))).toBe(false);
+    expect(layout.labels).toEqual([]);
+  });
+
+  test('two spouses with children each get their own line, and the lines do not meet (Abdul Muhith)', () => {
+    const layout = headOf('Abdul Muhith');
+    const first = linkXBetween(layout, 'Chulailah', 'Abdul Muhith');
+    const second = linkXBetween(layout, 'Abdul Muhith', "Munti'ah");
+    const busLines = layout.lines.filter(line => line.y1 === line.y2 && line.x2 - line.x1 > 100 && line.y1 < 300); // not the short line between two spouses
+    const [left, right] = busLines.sort((a, b) => a.x1 - b.x1);
+
+    expect(hangsFrom(layout, first)).toBe(true);
+    expect(hangsFrom(layout, second)).toBe(true);
+    expect(busLines).toHaveLength(2);
+    expect(left.x2).toBeLessThan(right.x1);
   });
 
   test('labels the group of each husband of a granddaughter (Zaenuri)', () => {
