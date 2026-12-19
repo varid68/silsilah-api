@@ -21,7 +21,7 @@ const androidPackage = 'com.silsilah';
 const playStoreUrl = `https://play.google.com/store/apps/details?id=${androidPackage}`;
 const shareOrigin = 'https://asrori.vercel.app';
 const shareDescription =
-  'Download Bani Asrori apps untuk melihat silsilah bani asrori 5 generasi. Hubungkan setiap generasi';
+  'Download Bani Asrori apps untuk melihat silsilah bani asrori 5 generasi';
 const fingerprintPattern = /^(?:[0-9A-F]{2}:){31}[0-9A-F]{2}$/;
 const shareRedirectScript = `window.location.replace(${JSON.stringify(playStoreUrl)});`;
 export const shareRedirectScriptHash = `'sha256-${createHash('sha256').update(shareRedirectScript).digest('base64')}'`;
@@ -34,7 +34,7 @@ const sharePage = (isAndroid: boolean) => `<!doctype html>
   <title>Bani Asrori Apps</title>
   <meta name="description" content="${shareDescription}">
   <meta property="og:type" content="website">
-  <meta property="og:title" content="Silsilah">
+  <meta property="og:title" content="Bani Asrori">
   <meta property="og:description" content="${shareDescription}">
   <meta property="og:url" content="${shareOrigin}/${appSharePath}">
   <meta property="og:image" content="${shareOrigin}/${sharePreviewPath}">
