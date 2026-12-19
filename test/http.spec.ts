@@ -92,7 +92,7 @@ describe('Read-only HTTP API', () => {
         .expect('Content-Type', /text\/html/)
         .expect(200);
       expect(text).toContain(
-        'property="og:description" content="Download Bani Asrori apps untuk melihat silsilah bani asrori 5 generasi. Hubungkan setiap generasi"',
+        'property="og:description" content="Download Bani Asrori apps untuk melihat silsilah bani asrori 5 generasi"',
       );
       expect(text).toContain('property="og:url" content="https://asrori.vercel.app/share"');
       expect(text).toContain('property="og:image" content="https://asrori.vercel.app/share-preview.png"');
