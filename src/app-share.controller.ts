@@ -50,7 +50,7 @@ const sharePage = (isAndroid: boolean) => `<!doctype html>
 </head>
 <body>
   <main>
-    <h1>Silsilah</h1>
+    <h1>Bani Asrori</h1>
     <p>${shareDescription}</p>
     <a href="${playStoreUrl}">Buka Google Play</a>
   </main>
