@@ -6,6 +6,7 @@ import {
   assertGraph, childrenOf, focusPerson, members, summarize,
   type DeathDate, type FamilyGraph, type MemberQuery, type PersonFocus,
 } from '@silsilah/family';
+import { gregorianDateOf } from './gregorian-date';
 import { PrismaService } from './prisma.service';
 import { renderTreePdf } from './tree-pdf';
 import { buildTreePdfLayout, displayName } from './tree-pdf-layout';
@@ -102,13 +103,15 @@ export class FamilyService {
   /** Death dates of the active members, kept out of the family graph so they are always fresh. */
   async deathDates(): Promise<DeathDate[]> {
     const datasetId = process.env.DATASET_ID ?? 'asrori';
-    return this.prisma.$queryRaw<DeathDate[]>`
+    const rows = await this.prisma.$queryRaw<DeathDate[]>`
       SELECT d.person_id AS "personId", d.day, d.month, d.year
       FROM silsilah_haul.death_date d
       JOIN ${familyTable('Person')} p ON p.id = d.person_id
       WHERE p."datasetId" = ${datasetId} AND p.active
       ORDER BY d.person_id
     `;
+
+    return rows.map(row => ({ ...row, gregorianDate: gregorianDateOf(row) }));
   }
 
   /** The domicile city of the active members that have one, kept out of the family graph. */

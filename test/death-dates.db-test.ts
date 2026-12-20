@@ -77,8 +77,8 @@ describe('Death dates with the real runtime database role', () => {
 
     const { body } = await request(app.getHttpServer()).get('/api/v1/haul').expect(200);
     expect(body).toEqual([
-      { personId: deceasedId, day: 10, month: 7, year: 1440 },
-      { personId: otherId, day: 27, month: 7, year: null },
+      { personId: deceasedId, day: 10, month: 7, year: 1440, gregorianDate: '2019-03-17' },
+      { personId: otherId, day: 27, month: 7, year: null, gregorianDate: null },
     ].sort((a, b) => (a.personId < b.personId ? -1 : 1)));
 
     const tree = await request(app.getHttpServer()).get('/api/v1/tree').expect(200);

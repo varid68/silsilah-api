@@ -12,6 +12,8 @@ export interface HijriDate {
 /** The Hijri date a member died, as sent by GET /haul. */
 export interface DeathDate extends HijriDate {
   personId: string;
+  /** The same day as a Gregorian date ("2019-03-17"); null without a Hijri year, absent from older servers. */
+  gregorianDate?: string | null;
 }
 
 export interface Person {
