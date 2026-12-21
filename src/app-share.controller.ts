@@ -39,8 +39,8 @@ const sharePage = (isAndroid: boolean) => `<!doctype html>
   <meta property="og:url" content="${shareOrigin}/${appSharePath}">
   <meta property="og:image" content="${shareOrigin}/${sharePreviewPath}">
   <meta property="og:image:type" content="image/png">
-  <meta property="og:image:width" content="1024">
-  <meta property="og:image:height" content="1024">
+  <meta property="og:image:width" content="256">
+  <meta property="og:image:height" content="256">
   <meta property="og:image:alt" content="Ikon aplikasi Silsilah">
   <style>
     body { margin: 0; padding: 2rem 1rem; font: 1rem/1.5 system-ui, sans-serif; color: #173d31; background: #f4f8f5; }

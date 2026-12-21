@@ -102,6 +102,12 @@ describe('Read-only HTTP API', () => {
         .expect('Cross-Origin-Resource-Policy', 'cross-origin')
         .expect(200);
       expect(body.subarray(0, 8)).toEqual(Buffer.from('89504e470d0a1a0a', 'hex'));
+      // WhatsApp shows a small thumbnail, not a large card, for an image narrower than ~300 px.
+      // The PNG header holds the width and height at bytes 16-23.
+      expect(body.readUInt32BE(16)).toBe(256);
+      expect(body.readUInt32BE(20)).toBe(256);
+      expect(text).toContain('property="og:image:width" content="256"');
+      expect(text).toContain('property="og:image:height" content="256"');
     });
 
     test('publishes Android Digital Asset Links while keeping family data protected', async () => {
