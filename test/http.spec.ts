@@ -48,6 +48,7 @@ describe('Read-only HTTP API', () => {
 
   describe('public app share links', () => {
     const playStoreUrl = 'https://play.google.com/store/apps/details?id=com.silsilah';
+    const appStoreUrl = 'https://apps.apple.com/us/app/dzikir-app-digital-tasbih/id1638489103';
     const fingerprint = Array<string>(32).fill('AB').join(':');
 
     beforeEach(() => {
@@ -75,7 +76,39 @@ describe('Read-only HTTP API', () => {
       expect(replace).toHaveBeenCalledWith(playStoreUrl);
     });
 
-    test.each(['Mozilla/5.0 (Windows NT 10.0)', 'Mozilla/5.0 (iPhone)'])('shows an install page for %s', async userAgent => {
+    test.each([
+      ['an iPhone', 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)'],
+      ['an iPad', 'Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X)'],
+    ])('redirects %s to the App Store', async (_device, userAgent) => {
+      const { text, headers } = await request(app.getHttpServer()).get('/share')
+        .set('User-Agent', userAgent)
+        .expect('Cache-Control', 'no-store')
+        .expect('Vary', /User-Agent/i)
+        .expect(200);
+      expect(text).toContain(`href="${appStoreUrl}"`);
+      expect(text).toContain('Buka App Store');
+      expect(text).not.toContain('Buka Google Play');
+      const script = text.match(/<script>(.*?)<\/script>/)?.[1];
+      expect(script).toBeDefined();
+      const hash = createHash('sha256').update(script!).digest('base64');
+      expect(headers['content-security-policy']).toContain(`'sha256-${hash}'`);
+      const replace = jest.fn();
+      runInNewContext(script!, { window: { location: { replace } } });
+      expect(replace).toHaveBeenCalledWith(appStoreUrl);
+    });
+
+    test('lets the CSP run the redirect of each platform', async () => {
+      const { headers } = await request(app.getHttpServer()).get('/share')
+        .set('User-Agent', 'Mozilla/5.0 (Windows NT 10.0)')
+        .expect(200);
+      const hashes = headers['content-security-policy'].match(/'sha256-[^']+'/g);
+      expect(hashes).toHaveLength(2);
+    });
+
+    test.each([
+      ['a desktop browser', 'Mozilla/5.0 (Windows NT 10.0)'],
+      ['an iPad that reports itself as a Mac', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/18.0 Safari/605.1.15'],
+    ])('shows both stores for %s, without a redirect', async (_device, userAgent) => {
       const { text } = await request(app.getHttpServer()).get('/share')
         .set('User-Agent', userAgent)
         .expect('Content-Type', /text\/html/)
@@ -83,6 +116,7 @@ describe('Read-only HTTP API', () => {
         .expect('Vary', /User-Agent/i)
         .expect(200);
       expect(text).toContain(`href="${playStoreUrl}"`);
+      expect(text).toContain(`href="${appStoreUrl}"`);
       expect(text).not.toContain('<script>');
     });
 

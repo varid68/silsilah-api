@@ -1,6 +1,6 @@
 import { INestApplication, RequestMethod, ValidationPipe } from '@nestjs/common';
 import helmet from 'helmet';
-import { appSharePath, assetLinksPath, sharePreviewPath, shareRedirectScriptHash } from './app-share.controller';
+import { appSharePath, assetLinksPath, sharePreviewPath, shareRedirectScriptHashes } from './app-share.controller';
 
 export function setupApp(app: INestApplication, corsOrigins: string[] = []) {
   app.setGlobalPrefix('api/v1', {
@@ -8,7 +8,7 @@ export function setupApp(app: INestApplication, corsOrigins: string[] = []) {
   });
   app.use(helmet());
   app.use(`/${appSharePath}`, helmet.contentSecurityPolicy({
-    directives: { scriptSrc: ["'self'", shareRedirectScriptHash] },
+    directives: { scriptSrc: ["'self'", ...shareRedirectScriptHashes] },
   }));
   app.enableCors({ origin: corsOrigins.length ? corsOrigins : false, methods: ['GET', 'POST'] });
   app.useGlobalPipes(new ValidationPipe({

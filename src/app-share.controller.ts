@@ -19,14 +19,39 @@ export const sharePreviewPath = 'share-preview.png';
 
 const androidPackage = 'com.silsilah';
 const playStoreUrl = `https://play.google.com/store/apps/details?id=${androidPackage}`;
+// TODO: temporary, the id of another app so the link can be tried. Replace it with the id of
+// Bani Asrori once the app is in App Store Connect.
+const appStoreUrl = 'https://apps.apple.com/us/app/dzikir-app-digital-tasbih/id1638489103';
 const shareOrigin = 'https://asrori.vercel.app';
 const shareDescription =
   'Download Bani Asrori apps untuk melihat silsilah bani asrori 5 generasi';
 const fingerprintPattern = /^(?:[0-9A-F]{2}:){31}[0-9A-F]{2}$/;
-const shareRedirectScript = `window.location.replace(${JSON.stringify(playStoreUrl)});`;
-export const shareRedirectScriptHash = `'sha256-${createHash('sha256').update(shareRedirectScript).digest('base64')}'`;
 
-const sharePage = (isAndroid: boolean) => `<!doctype html>
+type SharePlatform = 'android' | 'ios' | 'other';
+
+const redirectScript = (url: string) => `window.location.replace(${JSON.stringify(url)});`;
+const shareRedirectScripts: Partial<Record<SharePlatform, string>> = {
+  android: redirectScript(playStoreUrl),
+  ios: redirectScript(appStoreUrl),
+};
+const scriptHash = (script: string) => `'sha256-${createHash('sha256').update(script).digest('base64')}'`;
+/** What the share page allows to run: the redirect to a store, one for each platform. */
+export const shareRedirectScriptHashes = Object.values(shareRedirectScripts).map(scriptHash);
+
+// iPadOS Safari reports itself as a Mac, so an iPad gets the page with both stores.
+const sharePlatform = (userAgent: string | undefined): SharePlatform => {
+  if (/\bAndroid\b/i.test(userAgent ?? '')) return 'android';
+  if (/\b(iPhone|iPad|iPod)\b/.test(userAgent ?? '')) return 'ios';
+  return 'other';
+};
+
+const storeLinks: Record<SharePlatform, string> = {
+  android: `<a href="${playStoreUrl}">Buka Google Play</a>`,
+  ios: `<a href="${appStoreUrl}">Buka App Store</a>`,
+  other: `<a href="${playStoreUrl}">Buka Google Play</a>\n    <a href="${appStoreUrl}">Buka App Store</a>`,
+};
+
+const sharePage = (platform: SharePlatform) => `<!doctype html>
 <html lang="id">
 <head>
   <meta charset="utf-8">
@@ -45,16 +70,16 @@ const sharePage = (isAndroid: boolean) => `<!doctype html>
   <style>
     body { margin: 0; padding: 2rem 1rem; font: 1rem/1.5 system-ui, sans-serif; color: #173d31; background: #f4f8f5; }
     main { max-width: 32rem; margin: 10vh auto 0; }
-    a { display: inline-block; padding: 0.75rem 1rem; border-radius: 0.5rem; color: white; background: #173d31; }
+    a { display: inline-block; margin: 0 0.5rem 0.5rem 0; padding: 0.75rem 1rem; border-radius: 0.5rem; color: white; background: #173d31; }
   </style>
 </head>
 <body>
   <main>
     <h1>Bani Asrori</h1>
     <p>${shareDescription}</p>
-    <a href="${playStoreUrl}">Buka Google Play</a>
+    ${storeLinks[platform]}
   </main>
-  ${isAndroid ? `<script>${shareRedirectScript}</script>` : ''}
+  ${shareRedirectScripts[platform] ? `<script>${shareRedirectScripts[platform]}</script>` : ''}
 </body>
 </html>`;
 
@@ -69,7 +94,7 @@ export class AppShareController {
     @Res({ passthrough: true }) response: Response,
   ) {
     response.vary('User-Agent');
-    return sharePage(/\bAndroid\b/i.test(userAgent ?? ''));
+    return sharePage(sharePlatform(userAgent));
   }
 
   @Get(sharePreviewPath)
