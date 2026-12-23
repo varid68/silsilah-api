@@ -9,6 +9,7 @@ import { FamilyService } from './family.service';
 import { HealthController } from './health.controller';
 import { MemoriesController } from './memories.controller';
 import { MemoriesService } from './memories.service';
+import { NewMembersController } from './new-members.controller';
 import { PhotoStorageService } from './photo-storage.service';
 import { PrismaService } from './prisma.service';
 import { ReadAccessGuard } from './read-access.guard';
@@ -17,7 +18,7 @@ import { TelegramService } from './telegram.service';
 @Module({
   controllers: [
     AppShareController, ContactAuthController, CorrectionsController, FamilyController, HealthController,
-    MemoriesController,
+    MemoriesController, NewMembersController,
   ],
   providers: [
     PrismaService, FamilyService, ContactAuthService, MemoriesService, PhotoStorageService, TelegramService,

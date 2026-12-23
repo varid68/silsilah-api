@@ -174,6 +174,12 @@ Oleh: <nama pengguna akun>
 - Yang dikirim hanya nama anggota dan nama pengguna akun, tanpa gambar wajah atau foto.
 - Kegagalan Telegram tidak menggagalkan penyimpanan nama. Tidak ada variabel baru.
 
+## Lapor anggota baru
+
+Kabar kelahiran dan pernikahan dari aplikasi (`POST /api/v1/new-members`, perlu masuk akun) disimpan di
+`silsilah_feedback.new_member` dengan status dan batas per jam yang sama seperti koreksi, dan juga dikirim
+ke Telegram. Pengurus menambahkan orangnya ke data keluarga, lalu mengubah status.
+
 ## Jenis kelamin anggota
 
 Gender ditulis di `data/silsilah-keluarga.json` pada setiap orang yang memiliki `name`, bernilai
