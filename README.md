@@ -337,6 +337,21 @@ aplikasi dirilis: belum ada yang berlangganan topiknya.
 Untuk sebutan almarhum/almarhumah: jalankan dulu migrasi `haul_gender`, baru bangun ulang worker.
 Worker baru membaca kolom `gender`, sehingga tanpa migrasi itu pengingat haul gagal dikirim.
 
+#### Pengingat 40 dan 100 hari
+
+Worker juga mengirim pengingat 7 hari sebelum hari ke-40 dan ke-100 ("40 hari almarhum Abdul Karim
+7 hari lagi (10 Rajab)") ke topik `haul` yang sama.
+
+- Hari wafat dihitung hari ke-1.
+- Hanya untuk wafat yang tahunnya diisi, 1343 H ke atas (batas pustaka `hijridate`).
+- Tanggal wafat harus sudah diisi paling lambat hari ke-34 (ke-94 untuk 100 hari). Lebih dari itu
+  pengingatnya terlewat.
+- `silsilah_haul.milestone_notice(person_id, day_count, days_before)` mencatat yang sudah terkirim.
+
+Rilis: jalankan dulu migrasi `haul_milestones` (`npm run db:migrate`), baru bangun ulang worker.
+Worker baru membaca kolom `year`, sehingga tanpa migrasi itu pengingat haul gagal dikirim. Aplikasi
+tidak perlu dirilis ulang.
+
 Foto yang gagal tiga kali dilewati (`face_attempts`). Hapus foto lewat API, bukan
 langsung di database: menghapus baris saja meninggalkan file di R2.
 

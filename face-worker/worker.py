@@ -44,6 +44,9 @@ HAUL_TITLES = {'male': 'almarhum', 'female': 'almarhumah'}
 HAUL_REMINDER_DAYS = (30, 7)
 # A reminder the worker missed (for example while it was down) is still sent this many days late.
 HAUL_LATE_DAYS = 1
+# The days after a death that are remembered. The day of death is day 1.
+MILESTONE_DAYS = (40, 100)
+MILESTONE_REMINDER_DAYS = 7
 # Reminders go out between these hours, Western Indonesia Time (no daylight saving).
 HAUL_FIRST_HOUR = 7
 HAUL_LAST_HOUR = 20
@@ -290,8 +293,7 @@ def hauls_due(members, today):
 
 def haul_message(days_left, haul, names):
     # Names of the deceased are already shown in the app without signing in.
-    who = names[0] if len(names) == 1 else f'{names[0]} dan {len(names) - 1} lainnya'
-    return f'Haul {who} {days_left} hari lagi ({haul.day} {HIJRI_MONTHS[haul.month - 1]}).'
+    return f'Haul {joined_names(names)} {days_left} hari lagi ({haul.day} {HIJRI_MONTHS[haul.month - 1]}).'
 
 
 def send_haul_notification(days_left, haul, names):
@@ -306,19 +308,103 @@ def send_haul_notification(days_left, haul, names):
     ))
 
 
+def gregorian_death_date(day, month, year):
+    """The daytime date of a Hijri date of death, or None when the calendar does not cover it."""
+    try:
+        if day == 30 and Hijri(year, month, 1).month_length() == 29:
+            return Hijri(year, month, 29).to_gregorian() + timedelta(days=1)
+        return Hijri(year, month, day).to_gregorian()
+    except (OverflowError, ValueError):
+        return None
+
+
+def milestones_due(members, today):
+    """The 40th and 100th day reminders due: (days left, day count, date, person id, name)."""
+    due = []
+    for person_id, name, day, month, year in members:
+        death_date = gregorian_death_date(day, month, year) if year else None
+        if not death_date:
+            continue
+        for day_count in MILESTONE_DAYS:
+            date = death_date + timedelta(days=day_count - 1)
+            days_left = (date - today).days
+            if 0 <= MILESTONE_REMINDER_DAYS - days_left <= HAUL_LATE_DAYS:
+                due.append((days_left, day_count, date, person_id, name))
+    return sorted(due, key=lambda item: (item[0], item[1], item[4]))
+
+
+def joined_names(names):
+    return names[0] if len(names) == 1 else f'{names[0]} dan {len(names) - 1} lainnya'
+
+
+def milestone_message(days_left, day_count, date, names):
+    hijri = Gregorian.fromdate(date).to_hijri()
+    month = HIJRI_MONTHS[hijri.month - 1]
+    return f'{day_count} hari {joined_names(names)} {days_left} hari lagi ({hijri.day} {month}).'
+
+
+def send_milestone_notification(days_left, day_count, date, names):
+    messaging.send(messaging.Message(
+        topic=HAUL_TOPIC,
+        notification=messaging.Notification(
+            title=f'Pengingat {day_count} hari',
+            body=milestone_message(days_left, day_count, date, names),
+        ),
+        # The app opens the haul calendar when the notification is tapped.
+        data={'screen': 'Wafat'},
+    ))
+
+
+def deceased_members(db):
+    """Each deceased member with a recorded date: (person id, name, day, month, gender, year)."""
+    rows = db.execute(
+        'SELECT person_id, name, day, month, gender, year FROM silsilah_haul.person_haul WHERE dataset_id = %s',
+        (os.environ.get('DATASET_ID', 'asrori'),),
+    ).fetchall()
+    return [
+        (person_id, re.sub(r'\s*\(W\)', '', name).strip(), day, month, gender, year)
+        for person_id, name, day, month, gender, year in rows
+    ]
+
+
+def called_name(name, gender):
+    title = HAUL_TITLES.get(gender)
+    return f'{title} {name}' if title else name
+
+
+def announce_milestones(db, send, now):
+    """Sends the 40th and 100th day reminders that are due today, once each."""
+    if not HAUL_FIRST_HOUR <= now.hour < HAUL_LAST_HOUR:
+        return
+    rows = deceased_members(db)
+    members = [(person_id, name, day, month, year) for person_id, name, day, month, _, year in rows]
+    genders = {person_id: gender for person_id, _, _, _, gender, _ in rows}
+    # If sending fails, nothing is marked as sent and the reminders are tried again.
+    with db.transaction():
+        announced = {}
+        for days_left, day_count, date, person_id, name in milestones_due(members, now.date()):
+            row = db.execute(
+                """
+                INSERT INTO silsilah_haul.milestone_notice (person_id, day_count, days_before)
+                VALUES (%s, %s, %s) ON CONFLICT DO NOTHING RETURNING person_id
+                """,
+                (person_id, day_count, MILESTONE_REMINDER_DAYS),
+            ).fetchone()
+            if row:
+                called = called_name(name, genders[person_id])
+                announced.setdefault((days_left, day_count, date), []).append(called)
+        for (days_left, day_count, date), names in announced.items():
+            send(days_left, day_count, date, names)
+            log.info('Announced day %d of %d member(s)', day_count, len(names))
+
+
 def announce_haul(db, send, now):
     """Sends the reminders that are due today, once each, between the first and last hour."""
     if not HAUL_FIRST_HOUR <= now.hour < HAUL_LAST_HOUR:
         return
-    rows = db.execute(
-        'SELECT person_id, name, day, month, gender FROM silsilah_haul.person_haul WHERE dataset_id = %s',
-        (os.environ.get('DATASET_ID', 'asrori'),),
-    ).fetchall()
-    members = [
-        (person_id, re.sub(r'\s*\(W\)', '', name).strip(), day, month)
-        for person_id, name, day, month, _ in rows
-    ]
-    titles = {person_id: HAUL_TITLES.get(gender) for person_id, _, _, _, gender in rows}
+    rows = deceased_members(db)
+    members = [(person_id, name, day, month) for person_id, name, day, month, _, _ in rows]
+    genders = {person_id: gender for person_id, _, _, _, gender, _ in rows}
     # If sending fails, nothing is marked as sent and the reminders are tried again.
     with db.transaction():
         announced = {}
@@ -331,8 +417,7 @@ def announce_haul(db, send, now):
                 (person_id, haul.year, days_before),
             ).fetchone()
             if row:
-                title = titles[person_id]
-                called = f'{title} {name}' if title else name
+                called = called_name(name, genders[person_id])
                 announced.setdefault((days_left, haul), []).append(called)
         for (days_left, haul), names in announced.items():
             send(days_left, haul, names)
@@ -340,7 +425,7 @@ def announce_haul(db, send, now):
 
 
 def announce(db):
-    """Sends the notifications that are due. One failing does not hold back the other."""
+    """Sends the notifications that are due. One failing does not hold back the others."""
     try:
         announce_new_photos(db, send_new_photos_notification)
     except psycopg.OperationalError:
@@ -354,6 +439,13 @@ def announce(db):
         raise
     except Exception:
         log.exception('The haul notification was not sent')
+
+    try:
+        announce_milestones(db, send_milestone_notification, datetime.now(WIB))
+    except psycopg.OperationalError:
+        raise
+    except Exception:
+        log.exception('The 40th and 100th day notification was not sent')
 
 
 def main():
