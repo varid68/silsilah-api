@@ -67,8 +67,8 @@ class FakeHaulDb:
     """The members with a death date, and the reminders that have been sent already."""
 
     def __init__(self, members, sent=()):
-        # A member written without a gender has none in the database either.
-        self.members = [member if len(member) == 5 else (*member, None) for member in members]
+        # A member written without a gender or year has none in the database either.
+        self.members = [(*member, None, None)[:6] for member in members]
         self.sent = set(sent)
 
     @contextmanager
@@ -86,8 +86,9 @@ class FakeHaulDb:
         if sql.lstrip().startswith('SELECT'):
             result.fetchall.return_value = self.members
             return result
-        person_id, hijri_year, days_before = params
-        key = (person_id, hijri_year, days_before)
+        # A haul notice is keyed by its Hijri year, a milestone notice by its day count.
+        person_id, year_or_day_count, days_before = params
+        key = (person_id, year_or_day_count, days_before)
         if key in self.sent:
             result.fetchone.return_value = None
         else:
@@ -233,6 +234,92 @@ class HaulNotificationTest(unittest.TestCase):
         message = messaging.Message.call_args.kwargs
         self.assertEqual(message['topic'], 'haul')
         self.assertEqual(message['data'], {'screen': 'Wafat'})
+        messaging.send.assert_called_once()
+
+
+class MilestoneNotificationTest(unittest.TestCase):
+    # Saturday 19 December 2026 (10 Rajab 1448 H) is 7 days from today. It is the 40th day for a
+    # death on 30 Jumadil Awal 1448 H, and the 100th day for one on 29 Rabiul Awal 1448 H.
+    today = datetime(2026, 12, 12, 8, 0, tzinfo=worker.WIB)
+    died_40_days_before = ('a', 'Abdul Karim (W)', 30, 5, 'male', 1448)
+    died_100_days_before = ('b', 'Siti Aminah', 29, 3, 'female', 1448)
+
+    def announce(self, members, now=None):
+        db = FakeHaulDb(members)
+        send = MagicMock()
+        worker.announce_milestones(db, send, now or self.today)
+        return db, send
+
+    def test_reminds_seven_days_before_the_fortieth_day(self):
+        _, send = self.announce([self.died_40_days_before])
+
+        send.assert_called_once_with(7, 40, date(2026, 12, 19), ['almarhum Abdul Karim'])
+
+    def test_reminds_seven_days_before_the_hundredth_day(self):
+        _, send = self.announce([self.died_100_days_before])
+
+        send.assert_called_once_with(7, 100, date(2026, 12, 19), ['almarhumah Siti Aminah'])
+
+    def test_sends_a_reminder_one_day_late_but_not_early_or_two_late(self):
+        def on(day):
+            return self.announce([self.died_40_days_before], datetime(2026, 12, day, 8, 0, tzinfo=worker.WIB))[1]
+
+        on(11).assert_not_called()
+        self.assertEqual(on(13).call_args.args[0], 6)
+        on(14).assert_not_called()
+
+    def test_sends_each_reminder_only_once(self):
+        db, first = self.announce([self.died_40_days_before])
+        second = MagicMock()
+
+        worker.announce_milestones(db, second, datetime(2026, 12, 13, 8, 0, tzinfo=worker.WIB))
+
+        first.assert_called_once()
+        second.assert_not_called()
+
+    def test_a_failed_send_is_tried_again(self):
+        db = FakeHaulDb([self.died_40_days_before])
+
+        with self.assertRaises(RuntimeError):
+            worker.announce_milestones(db, MagicMock(side_effect=RuntimeError('FCM is down')), self.today)
+        retry = MagicMock()
+        worker.announce_milestones(db, retry, self.today)
+
+        retry.assert_called_once()
+
+    def test_skips_dates_that_cannot_be_counted_from(self):
+        _, send = self.announce([
+            ('a', 'Tanpa Tahun', 30, 5, 'male', None),
+            ('b', 'Sebelum Kalender', 30, 5, 'male', 1320),
+            self.died_100_days_before,
+        ])
+
+        send.assert_called_once()
+        self.assertEqual(send.call_args.args[3], ['almarhumah Siti Aminah'])
+
+    def test_a_death_on_the_30th_of_a_29_day_month_counts_as_the_day_after_the_29th(self):
+        # Rabiul Awal 1448 H has 29 days, and 29 Rabiul Awal is 11 September 2026.
+        self.assertEqual(worker.gregorian_death_date(30, 3, 1448), date(2026, 9, 12))
+
+    def test_stays_quiet_at_night(self):
+        too_early = datetime(2026, 12, 12, 6, 59, tzinfo=worker.WIB)
+
+        self.announce([self.died_40_days_before], too_early)[1].assert_not_called()
+
+    def test_the_message_names_the_day_count_member_and_date(self):
+        self.assertEqual(
+            worker.milestone_message(7, 40, date(2026, 12, 19), ['almarhum Abdul Karim']),
+            '40 hari almarhum Abdul Karim 7 hari lagi (10 Rajab).',
+        )
+
+    def test_the_notification_opens_the_haul_calendar(self):
+        with unittest.mock.patch.object(worker, 'messaging') as messaging:
+            worker.send_milestone_notification(7, 100, date(2026, 12, 19), ['Abdul Karim'])
+
+        message = messaging.Message.call_args.kwargs
+        self.assertEqual(message['topic'], 'haul')
+        self.assertEqual(message['data'], {'screen': 'Wafat'})
+        self.assertEqual(messaging.Notification.call_args.kwargs['title'], 'Pengingat 100 hari')
         messaging.send.assert_called_once()
 
 

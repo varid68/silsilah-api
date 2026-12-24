@@ -37,6 +37,7 @@ describe('Death dates with the real runtime database role', () => {
 
   afterAll(async () => {
     if (admin) await admin.$executeRaw`DELETE FROM silsilah_haul.notice`;
+    if (admin) await admin.$executeRaw`DELETE FROM silsilah_haul.milestone_notice`;
     if (admin) await admin.$executeRaw`DELETE FROM silsilah_haul.death_date`;
     await app?.close();
     await admin?.$disconnect();
@@ -103,11 +104,11 @@ describe('Death dates with the real runtime database role', () => {
       });
 
     test('reads the date, name and gender of each deceased member through the view', async () => {
-      const rows = await asWorker(tx => tx.$queryRaw<Array<{ person_id: string; name: string; day: number; month: number; gender: string }>>`
-        SELECT person_id, name, day, month, gender FROM silsilah_haul.person_haul ORDER BY person_id`);
+      const rows = await asWorker(tx => tx.$queryRaw<Array<{ person_id: string; name: string; day: number; month: number; gender: string; year: number | null }>>`
+        SELECT person_id, name, day, month, gender, year FROM silsilah_haul.person_haul ORDER BY person_id`);
 
       expect(rows.map(row => row.person_id).sort()).toEqual([deceasedId, otherId].sort());
-      expect(rows.find(row => row.person_id === deceasedId)).toMatchObject({ day: 10, month: 7 });
+      expect(rows.find(row => row.person_id === deceasedId)).toMatchObject({ day: 10, month: 7, year: 1440 });
       expect(rows.every(row => row.name.length > 0)).toBe(true);
       expect(rows.every(row => ['male', 'female'].includes(row.gender))).toBe(true);
     });
@@ -121,6 +122,17 @@ describe('Death dates with the real runtime database role', () => {
       } finally {
         await admin.$executeRaw`UPDATE "Person" SET active = true WHERE id = ${otherId}`;
       }
+    });
+
+    test('records a 40th or 100th day reminder once, and no other day count', async () => {
+      const record = (dayCount: number) => asWorker(tx => tx.$executeRaw`
+        INSERT INTO silsilah_haul.milestone_notice (person_id, day_count, days_before)
+        VALUES (${deceasedId}, ${dayCount}::smallint, 7) ON CONFLICT DO NOTHING`);
+
+      expect(await record(40)).toBe(1);
+      expect(await record(40)).toBe(0);
+      expect(await record(100)).toBe(1);
+      await expect(record(1000)).rejects.toThrow();
     });
 
     test('records a reminder once, but cannot read the people table or the dates', async () => {
