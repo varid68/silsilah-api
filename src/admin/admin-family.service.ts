@@ -33,7 +33,7 @@ const isDeceased = (person: Person) => /\(W\)/i.test(person.name);
 /** A, B, C … is the birth order the app reads to tell an older sibling from a younger one. */
 const birthLetter = (position: number) => String.fromCharCode('A'.charCodeAt(0) + position);
 
-/** Changes to the family. Each one is a single transaction. */
+/** Changes to the family. Each one is a single transaction, made through `change`. */
 @Injectable()
 export class AdminFamilyService {
   constructor(private readonly db: AdminPrismaService) {}
@@ -49,7 +49,7 @@ export class AdminFamilyService {
   }
 
   async changePerson(personId: string, change: PersonChangeDto) {
-    await this.db.$transaction(async db => {
+    await this.change(async db => {
       const person = await this.activePerson(db, personId);
       const deceased = change.deceased ?? isDeceased(person);
       const data: Prisma.PersonUpdateInput = {};
@@ -71,7 +71,7 @@ export class AdminFamilyService {
   }
 
   async addPartner(personId: string, partner: NewPersonDto) {
-    return this.db.$transaction(async db => {
+    return this.change(async db => {
       const person = await this.activePerson(db, personId);
       if (person.role === 'PARTNER') {
         throw refused('Tambahkan pasangan dari anggota keturunan, bukan dari pasangannya.');
@@ -92,7 +92,7 @@ export class AdminFamilyService {
   }
 
   async addChild(parentId: string, child: NewChildDto) {
-    return this.db.$transaction(async db => {
+    return this.change(async db => {
       const parent = await this.activePerson(db, parentId);
       const unionId = await this.unionForChild(db, parent, child.unionId);
       const dataset = await db.dataset.findUniqueOrThrow({ where: { id: datasetId() } });
@@ -133,7 +133,7 @@ export class AdminFamilyService {
   }
 
   async orderChildren(unionId: string, childIds: string[]) {
-    await this.db.$transaction(async db => {
+    await this.change(async db => {
       const links = await db.childLink.findMany({
         where: { unionId, datasetId: datasetId(), active: true },
       });
@@ -156,7 +156,7 @@ export class AdminFamilyService {
 
   /** Nothing is deleted: the rows are switched off, as the importer does. */
   async removePerson(personId: string) {
-    await this.db.$transaction(async db => {
+    await this.change(async db => {
       const person = await this.activePerson(db, personId);
       if (person.role === 'FOUNDER' || person.role === 'ANCHOR') {
         throw refused('Pendiri dan kepala cabang tidak bisa dihapus.');
@@ -179,6 +179,16 @@ export class AdminFamilyService {
       // A union with nobody left in it would make the family graph invalid.
       const empty = unions.filter(union => union.partners.length === 1).map(union => union.id);
       await db.familyUnion.updateMany({ where: { id: { in: empty } }, data: { active: false } });
+    });
+  }
+
+  /** A change and, with it, the date the family app shows as the last update. */
+  private change<T>(work: (db: Transaction) => Promise<T>) {
+    return this.db.$transaction(async db => {
+      const result = await work(db);
+      await db.dataset.update({ where: { id: datasetId() }, data: { importedAt: new Date() } });
+
+      return result;
     });
   }
 
