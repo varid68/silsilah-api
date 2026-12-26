@@ -92,6 +92,17 @@ describe('Admin routes', () => {
     await change(anchor, { name: null }).expect(400);
   });
 
+  test('move the last update date of the family with every change, not with a refused one', async () => {
+    const updatedAt = async () => (await family()).dataset.importedAt!;
+    const before = await updatedAt();
+
+    await change(anchor, { phoneShared: true }).expect(422);
+    expect(await updatedAt()).toBe(before);
+
+    await change(anchor, { domicileCity: 'Demak' }).expect(204);
+    expect(Date.parse(await updatedAt())).toBeGreaterThan(Date.parse(before));
+  });
+
   test('mark a member as deceased, with a Hijri date, and take it back', async () => {
     const deathDates = () => admin.$queryRaw`
       SELECT day, month, year FROM silsilah_haul.death_date WHERE person_id = ${spouse}`;
