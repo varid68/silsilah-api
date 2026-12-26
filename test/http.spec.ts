@@ -8,6 +8,7 @@ import { resolve } from 'node:path';
 import { runInNewContext } from 'node:vm';
 import { focusPerson, members, summarize } from '@silsilah/family';
 import { normalizeSource } from '@silsilah/family/import';
+import { AdminPrismaService } from '../src/admin/admin-prisma.service';
 import { AppModule } from '../src/app.module';
 import { FamilyService } from '../src/family.service';
 import { PrismaService } from '../src/prisma.service';
@@ -23,6 +24,8 @@ describe('Read-only HTTP API', () => {
     delete process.env.API_READ_TOKEN;
     const module = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(PrismaService).useValue({ $queryRaw: async () => [{ ok: 1 }] })
+      // A real client would read .env and bring the read token back.
+      .overrideProvider(AdminPrismaService).useValue({})
       .overrideProvider(FamilyService).useValue({
         summary: () => summarize(graph),
         graph: () => graph,

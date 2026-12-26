@@ -355,3 +355,26 @@ tidak perlu dirilis ulang.
 Foto yang gagal tiga kali dilewati (`face_attempts`). Hapus foto lewat API, bukan
 langsung di database: menghapus baris saja meninggalkan file di R2.
 
+
+## Admin
+
+Routes under `/api/v1/admin` change the family data for the admin app. They are off until
+`ADMIN_KEY` is set (at least 32 characters, `openssl rand -hex 32`). Production also needs
+`ADMIN_DATABASE_URL`, a role that may change the data, with the same `?schema=` as
+`DATABASE_URL`. The app sends the key in the `x-admin-key` header. No migration is needed.
+
+| Route | Use |
+|---|---|
+| `GET admin/family` | The family graph and death dates, read fresh |
+| `GET admin/people/:id/contact` | Phone number and whether it is shared |
+| `PATCH admin/people/:id` | Name, gender, city, phone, deceased, Hijri death date |
+| `DELETE admin/people/:id` | Switches a member off; refused while they have children |
+| `POST admin/people/:id/partners` | Adds a spouse |
+| `POST admin/people/:id/children` | Adds a child, with `unionId` when there is a spouse |
+| `PUT admin/unions/:id/child-order` | Birth order of the children |
+| `GET admin/feedback` | Corrections and new member reports |
+| `PATCH admin/feedback/corrections/:id`, `.../new-members/:id` | Status |
+| `GET`, `POST`, `PATCH admin/events` | Events of the photo gallery |
+
+Once the admin app is used, the database is the source of truth: **do not run
+`data:import` against it again**, as it would overwrite the changes.

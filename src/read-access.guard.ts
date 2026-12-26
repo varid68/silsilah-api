@@ -4,6 +4,8 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import type { Request } from 'express';
 
 export const PublicShareRoute = Reflector.createDecorator<boolean>();
+/** Admin routes have their own key, checked by AdminKeyGuard, instead of the family key. */
+export const AdminRoute = Reflector.createDecorator<boolean>();
 const hash = (value: string) => createHash('sha256').update(value).digest();
 
 @Injectable()
@@ -12,6 +14,7 @@ export class ReadAccessGuard implements CanActivate {
 
   canActivate(context: ExecutionContext): boolean {
     if (this.reflector.get(PublicShareRoute, context.getHandler())) return true;
+    if (this.reflector.get(AdminRoute, context.getClass())) return true;
     const request = context.switchToHttp().getRequest<Request>();
     if (request.path === '/api/v1/health') return true;
     const expected = process.env.API_READ_TOKEN?.trim();

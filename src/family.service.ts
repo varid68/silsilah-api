@@ -29,6 +29,11 @@ export class FamilyService {
 
   constructor(private readonly prisma: PrismaService) {}
 
+  /** Called after a change, so the next request reads the database again. */
+  forgetGraph() {
+    this.cached = undefined;
+  }
+
   async graph(): Promise<FamilyGraph> {
     if (this.cached && this.cached.expiresAt > Date.now()) return this.cached.graph;
     if (!this.pending) {
