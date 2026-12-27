@@ -152,6 +152,16 @@ describe('Memori photos with the real runtime database role', () => {
       expect(sent()).toEqual(['Foto baru diunggah\n\nOleh: memori-uploader']);
     });
 
+    test('names the member chosen on the phone, when that member exists', async () => {
+      await complete(tokens.uploader, await upload(tokens.uploader)).set('x-member-id', 'memori-member').expect(204);
+      await complete(tokens.manager, await upload(tokens.manager)).set('x-member-id', 'no-such-member').expect(204);
+
+      expect(sent()).toEqual([
+        'Foto baru diunggah\n\nOleh: Anggota Uji (memori-uploader)',
+        'Foto baru diunggah\n\nOleh: memori-manager',
+      ]);
+    });
+
     test('tells once for a series of photos, as the app sends up to ten in a row', async () => {
       for (let photo = 0; photo < 3; photo += 1) {
         await complete(tokens.uploader, await upload(tokens.uploader)).expect(204);
@@ -257,6 +267,16 @@ describe('Memori photos with the real runtime database role', () => {
       await name(tokens.manager, faceGroup, null).expect(200, { id: faceGroup });
 
       expect(sent()[1]).toBe('Nama wajah dihapus\n\nAnggota: Anggota Uji\nOleh: memori-manager');
+    });
+
+    test('names the member chosen on the phone, for a new and a removed name', async () => {
+      await name(tokens.manager, faceGroup, 'memori-member').set('x-member-id', 'memori-member-2').expect(200);
+      await name(tokens.manager, faceGroup, null).set('x-member-id', 'memori-member-2').expect(200);
+
+      expect(sent()).toEqual([
+        'Wajah diberi nama\n\nAnggota: Anggota Uji\nOleh: Anggota Dua (memori-manager)',
+        'Nama wajah dihapus\n\nAnggota: Anggota Uji\nOleh: Anggota Dua (memori-manager)',
+      ]);
     });
 
     test('mentions the earlier name when a face is named again', async () => {

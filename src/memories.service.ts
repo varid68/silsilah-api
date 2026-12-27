@@ -272,6 +272,16 @@ export class MemoriesService {
     return { id: listed.id, ...change };
   }
 
+  /**
+   * Who did something, for the family manager. Families share an account, so the member chosen as
+   * "Siapa saya?" on the phone comes first. Anyone can choose any member: never use it for access.
+   */
+  async senderName(username: string, selfId?: string) {
+    if (!selfId) return username;
+    const member = await this.db.person.findFirst({ where: { id: selfId, active: true }, select: { name: true } });
+    return member ? `${member.name} (${username})` : username;
+  }
+
   /** Deletes a photo for good: its files, its face pictures and its rows. */
   async remove(id: string) {
     await this.db.$transaction(async transaction => {

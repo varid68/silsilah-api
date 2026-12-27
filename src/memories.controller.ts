@@ -69,11 +69,11 @@ class PhotoEventDto {
 }
 
 // Only names of members, who are already public in the app: never a face picture or a photo.
-function faceNameMessage(username: string, memberName: string | null, previousName: string | null) {
-  if (memberName === null) return `Nama wajah dihapus\n\nAnggota: ${previousName ?? 'yang sudah tidak ada'}\nOleh: ${username}`;
+function faceNameMessage(sender: string, memberName: string | null, previousName: string | null) {
+  if (memberName === null) return `Nama wajah dihapus\n\nAnggota: ${previousName ?? 'yang sudah tidak ada'}\nOleh: ${sender}`;
   const lines = ['Wajah diberi nama', '', `Anggota: ${memberName}`];
   if (previousName) lines.push(`Sebelumnya: ${previousName}`);
-  lines.push(`Oleh: ${username}`);
+  lines.push(`Oleh: ${sender}`);
   return lines.join('\n');
 }
 
@@ -121,11 +121,18 @@ export class MemoriesController {
 
   @Post('photos/:id/complete')
   @HttpCode(204)
-  async complete(@Param('id', ParseUUIDPipe) id: string, @Headers('authorization') authorization?: string) {
+  async complete(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Headers('authorization') authorization?: string,
+    @Headers('x-member-id') selfId?: string,
+  ) {
     const { userId, username } = await this.auth.account(authorization);
     const startsSession = await this.memories.completeUpload(userId, id);
     // Nothing of the photo itself is sent: only who uploaded.
-    if (startsSession) await this.telegram.notify(`Foto baru diunggah\n\nOleh: ${username}`);
+    if (startsSession) {
+      const sender = await this.memories.senderName(username, selfId);
+      await this.telegram.notify(`Foto baru diunggah\n\nOleh: ${sender}`);
+    }
   }
 
   @Get('photos/:id/faces')
@@ -148,11 +155,15 @@ export class MemoriesController {
     @Param('id', ParseUUIDPipe) id: string,
     @Body() body: FaceNameDto,
     @Headers('authorization') authorization?: string,
+    @Headers('x-member-id') selfId?: string,
   ) {
     const { username } = await this.requireManager(authorization);
     const { changed, memberName, previousName, ...listed } = await this.memories.nameFace(id, body.memberId);
     // Only a name that really changed is worth a message: the app may repeat a request.
-    if (changed) await this.telegram.notify(faceNameMessage(username, memberName, previousName));
+    if (changed) {
+      const sender = await this.memories.senderName(username, selfId);
+      await this.telegram.notify(faceNameMessage(sender, memberName, previousName));
+    }
     return listed;
   }
 
