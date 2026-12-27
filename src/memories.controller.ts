@@ -14,6 +14,7 @@ const maxSide = 10_000;
 const maxPhotoBytes = 5_000_000;
 const maxThumbnailBytes = 300_000;
 const maxPhotosPerChange = 100;
+const deleteSessionMs = 10 * 60_000;
 
 // Set UPLOADS_ENABLED=false to stop new uploads, for example when storage is nearly full.
 const uploadsEnabled = () => process.env.UPLOADS_ENABLED?.trim().toLowerCase() !== 'false';
@@ -81,6 +82,10 @@ function faceNameMessage(sender: string, memberName: string | null, previousName
 // starts with the session check.
 @Controller('memories')
 export class MemoriesController {
+  // When each sender was last reported for deleting. A deleted photo leaves no row to look this up in.
+  // Kept per process: a restart can only cause one message too many.
+  private readonly deletesReported = new Map<string, number>();
+
   constructor(
     private readonly memories: MemoriesService,
     private readonly auth: ContactAuthService,
@@ -176,9 +181,19 @@ export class MemoriesController {
 
   @Delete('photos/:id')
   @HttpCode(204)
-  async remove(@Param('id', ParseUUIDPipe) id: string, @Headers('authorization') authorization?: string) {
-    await this.requireManager(authorization);
+  async remove(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Headers('authorization') authorization?: string,
+    @Headers('x-member-id') selfId?: string,
+  ) {
+    const { username } = await this.requireManager(authorization);
     await this.memories.remove(id);
+
+    // The app deletes a selection one by one: that is told once, like a series of uploads.
+    const sender = await this.memories.senderName(username, selfId);
+    if (Date.now() - (this.deletesReported.get(sender) ?? 0) < deleteSessionMs) return;
+    this.deletesReported.set(sender, Date.now());
+    await this.telegram.notify(`Foto dihapus\n\nOleh: ${sender}`);
   }
 
   private async requireManager(authorization?: string) {

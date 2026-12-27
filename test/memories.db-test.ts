@@ -5,6 +5,7 @@ import { Test } from '@nestjs/testing';
 import { PrismaClient } from '@prisma/client';
 import request from 'supertest';
 import { AppModule } from '../src/app.module';
+import { MemoriesController } from '../src/memories.controller';
 import { PhotoStorageService } from '../src/photo-storage.service';
 import { setupApp } from '../src/setup';
 
@@ -221,6 +222,72 @@ describe('Memori photos with the real runtime database role', () => {
       await complete(tokens.uploader, await upload(tokens.uploader)).expect(204);
 
       expect(fetchMock).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('the Telegram message about a deleted photo', () => {
+    const telegramBefore = { token: process.env.TELEGRAM_BOT_TOKEN, chat: process.env.TELEGRAM_CHAT_ID };
+    let fetchMock: jest.SpiedFunction<typeof fetch>;
+    const sent = () => fetchMock.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).text as string);
+    const remove = (token: string, id: string) =>
+      server().delete(`/api/v1/memories/photos/${id}`).set(as(token));
+
+    beforeEach(() => {
+      // Photos deleted by the tests before this one must not count as a series in progress.
+      app.get(MemoriesController)['deletesReported'].clear();
+      process.env.TELEGRAM_BOT_TOKEN = '123456:test-token';
+      process.env.TELEGRAM_CHAT_ID = '-1001234567890';
+      fetchMock = jest.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{}', { status: 200 }));
+    });
+
+    afterEach(async () => {
+      jest.restoreAllMocks();
+      await admin.$executeRaw`DELETE FROM silsilah_memory.photo`;
+      if (telegramBefore.token === undefined) delete process.env.TELEGRAM_BOT_TOKEN;
+      else process.env.TELEGRAM_BOT_TOKEN = telegramBefore.token;
+      if (telegramBefore.chat === undefined) delete process.env.TELEGRAM_CHAT_ID;
+      else process.env.TELEGRAM_CHAT_ID = telegramBefore.chat;
+    });
+
+    test('tells once for a series, and again ten minutes later', async () => {
+      const [first, second, later] = [
+        await upload(tokens.uploader), await upload(tokens.uploader), await upload(tokens.uploader),
+      ];
+      await remove(tokens.manager, first).expect(204);
+      await remove(tokens.manager, second).expect(204);
+      expect(sent()).toEqual(['Foto dihapus\n\nOleh: memori-manager']);
+
+      const elevenMinutesLater = Date.now() + 11 * 60_000;
+      jest.spyOn(Date, 'now').mockReturnValue(elevenMinutesLater);
+      await remove(tokens.manager, later).expect(204);
+      expect(sent()).toHaveLength(2);
+    });
+
+    test('names the member chosen on the phone, and tells about each person apart', async () => {
+      const [first, second] = [await upload(tokens.uploader), await upload(tokens.uploader)];
+      await remove(tokens.manager, first).set('x-member-id', 'memori-member').expect(204);
+      await remove(tokens.manager, second).set('x-member-id', 'memori-member-2').expect(204);
+
+      expect(sent()).toEqual([
+        'Foto dihapus\n\nOleh: Anggota Uji (memori-manager)',
+        'Foto dihapus\n\nOleh: Anggota Dua (memori-manager)',
+      ]);
+    });
+
+    test('is not sent when nothing was deleted', async () => {
+      await remove(tokens.uploader, await upload(tokens.uploader)).expect(403);
+      await remove(tokens.manager, randomUUID()).expect(404);
+
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    test('a failing Telegram does not stop the photo from being deleted', async () => {
+      fetchMock.mockRejectedValue(new TypeError('fetch failed'));
+      const id = await upload(tokens.uploader);
+
+      await remove(tokens.manager, id).expect(204);
+
+      expect(storedFiles.has(`photos/${id}.jpg`)).toBe(false);
     });
   });
 
