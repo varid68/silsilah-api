@@ -1,10 +1,18 @@
 import { INestApplication, RequestMethod, ValidationPipe } from '@nestjs/common';
 import helmet from 'helmet';
-import { appSharePath, assetLinksPath, sharePreviewPath, shareRedirectScriptHashes } from './app-share.controller';
+import {
+  appleAppSiteAssociationPath,
+  appSharePath,
+  assetLinksPath,
+  sharePreviewPath,
+  shareRedirectScriptHashes,
+} from './app-share.controller';
 
 export function setupApp(app: INestApplication, corsOrigins: string[] = []) {
   app.setGlobalPrefix('api/v1', {
-    exclude: [appSharePath, assetLinksPath, sharePreviewPath].map(path => ({ path, method: RequestMethod.GET })),
+    exclude: [appSharePath, assetLinksPath, appleAppSiteAssociationPath, sharePreviewPath].map(
+      path => ({ path, method: RequestMethod.GET }),
+    ),
   });
   app.use(helmet());
   app.use(`/${appSharePath}`, helmet.contentSecurityPolicy({

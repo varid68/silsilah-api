@@ -163,6 +163,23 @@ describe('Read-only HTTP API', () => {
       await request(app.getHttpServer()).get('/app').expect(404);
     });
 
+    test('publishes the Apple app site association for the share link only', async () => {
+      process.env.IOS_APP_LINK_TEAM_ID = ' ABCDE12345 ';
+      await request(app.getHttpServer()).get('/.well-known/apple-app-site-association')
+        .expect('Content-Type', /application\/json/)
+        .expect(200, {
+          applinks: {
+            details: [{ appIDs: ['ABCDE12345.com.baniasrori.silsilah'], components: [{ '/': '/share' }] }],
+          },
+        });
+    });
+
+    test.each(['', 'invalid', 'ABCDE12345.com.example'])('rejects an invalid or missing team ID (%s)', async value => {
+      process.env.IOS_APP_LINK_TEAM_ID = value;
+      await request(app.getHttpServer()).get('/.well-known/apple-app-site-association').expect(503);
+      await request(app.getHttpServer()).get('/share').expect(200);
+    });
+
     test.each(['', 'invalid', `${fingerprint},invalid`])('rejects invalid or missing fingerprints (%s)', async value => {
       process.env.ANDROID_APP_LINK_SHA256_FINGERPRINTS = value;
       await request(app.getHttpServer()).get('/.well-known/assetlinks.json').expect(503);

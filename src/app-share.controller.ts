@@ -15,9 +15,12 @@ import { PublicShareRoute } from './read-access.guard';
 
 export const appSharePath = 'share';
 export const assetLinksPath = '.well-known/assetlinks.json';
+export const appleAppSiteAssociationPath = '.well-known/apple-app-site-association';
 export const sharePreviewPath = 'share-preview.png';
 
 const androidPackage = 'com.silsilah';
+const iosBundleId = 'com.baniasrori.silsilah';
+const appleTeamIdPattern = /^[A-Z0-9]{10}$/;
 const playStoreUrl = `https://play.google.com/store/apps/details?id=${androidPackage}`;
 // TODO: temporary, the id of another app so the link can be tried. Replace it with the id of
 // Bani Asrori once the app is in App Store Connect.
@@ -135,5 +138,28 @@ export class AppShareController {
         },
       },
     ];
+  }
+
+  @Get(appleAppSiteAssociationPath)
+  @PublicShareRoute(true)
+  @Header('Content-Type', 'application/json')
+  appleAppSiteAssociation() {
+    const teamId = (process.env.IOS_APP_LINK_TEAM_ID ?? '').trim();
+    if (!appleTeamIdPattern.test(teamId)) {
+      throw new ServiceUnavailableException(
+        'iOS Universal Links team ID is not configured.',
+      );
+    }
+
+    return {
+      applinks: {
+        details: [
+          {
+            appIDs: [`${teamId}.${iosBundleId}`],
+            components: [{ '/': `/${appSharePath}` }],
+          },
+        ],
+      },
+    };
   }
 }
