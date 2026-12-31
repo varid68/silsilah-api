@@ -38,8 +38,10 @@ QUIET_MINUTES = 10
 
 # The app subscribes to this topic while notifications are allowed.
 HAUL_TOPIC = 'haul'
-# How a member is called in the reminder. Without a gender, only the name is used.
+# How a member is called in the reminder.
 HAUL_TITLES = {'male': 'almarhum', 'female': 'almarhumah'}
+# The word between a member's name and their father's name.
+HAUL_PATRONYMICS = {'male': 'bin', 'female': 'binti'}
 # A haul is announced this many days ahead.
 HAUL_REMINDER_DAYS = (30, 7)
 # A reminder the worker missed (for example while it was down) is still sent this many days late.
@@ -363,20 +365,33 @@ def send_milestone_notification(days_left, day_count, date, names):
 
 
 def deceased_members(db):
-    """Each deceased member with a recorded date: (person id, name, day, month, gender, year)."""
+    """Each deceased member with a recorded date:
+    (person id, name, day, month, gender, year, father's name).
+    """
     rows = db.execute(
-        'SELECT person_id, name, day, month, gender, year FROM silsilah_haul.person_haul WHERE dataset_id = %s',
+        'SELECT person_id, name, day, month, gender, year, father_name '
+        'FROM silsilah_haul.person_haul WHERE dataset_id = %s',
         (os.environ.get('DATASET_ID', 'asrori'),),
     ).fetchall()
     return [
-        (person_id, re.sub(r'\s*\(W\)', '', name).strip(), day, month, gender, year)
-        for person_id, name, day, month, gender, year in rows
+        (person_id, plain_name(name), day, month, gender, year, father and plain_name(father))
+        for person_id, name, day, month, gender, year, father in rows
     ]
 
 
-def called_name(name, gender):
+def plain_name(name):
+    """The name without the "(W)" mark the source data puts on deceased members."""
+    return re.sub(r'\s*\(W\)', '', name).strip()
+
+
+def called_name(name, gender, father):
+    """For example "almarhumah Siti binti Ahmad". Without a gender, only the name is used."""
     title = HAUL_TITLES.get(gender)
-    return f'{title} {name}' if title else name
+    if not title:
+        return name
+    if not father:
+        return f'{title} {name}'
+    return f'{title} {name} {HAUL_PATRONYMICS[gender]} {father}'
 
 
 def announce_milestones(db, send, now):
@@ -384,8 +399,11 @@ def announce_milestones(db, send, now):
     if not HAUL_FIRST_HOUR <= now.hour < HAUL_LAST_HOUR:
         return
     rows = deceased_members(db)
-    members = [(person_id, name, day, month, year) for person_id, name, day, month, _, year in rows]
-    genders = {person_id: gender for person_id, _, _, _, gender, _ in rows}
+    members = [(person_id, name, day, month, year) for person_id, name, day, month, _, year, _ in rows]
+    called_names = {
+        person_id: called_name(name, gender, father)
+        for person_id, name, _, _, gender, _, father in rows
+    }
     # If sending fails, nothing is marked as sent and the reminders are tried again.
     with db.transaction():
         announced = {}
@@ -398,8 +416,7 @@ def announce_milestones(db, send, now):
                 (person_id, day_count, MILESTONE_REMINDER_DAYS),
             ).fetchone()
             if row:
-                called = called_name(name, genders[person_id])
-                announced.setdefault((days_left, day_count, date), []).append(called)
+                announced.setdefault((days_left, day_count, date), []).append(called_names[person_id])
         for (days_left, day_count, date), names in announced.items():
             send(days_left, day_count, date, names)
             log.info('Announced day %d of %d member(s)', day_count, len(names))
@@ -410,8 +427,11 @@ def announce_haul(db, send, now):
     if not HAUL_FIRST_HOUR <= now.hour < HAUL_LAST_HOUR:
         return
     rows = deceased_members(db)
-    members = [(person_id, name, day, month) for person_id, name, day, month, _, _ in rows]
-    genders = {person_id: gender for person_id, _, _, _, gender, _ in rows}
+    members = [(person_id, name, day, month) for person_id, name, day, month, _, _, _ in rows]
+    called_names = {
+        person_id: called_name(name, gender, father)
+        for person_id, name, _, _, gender, _, father in rows
+    }
     # If sending fails, nothing is marked as sent and the reminders are tried again.
     with db.transaction():
         announced = {}
@@ -424,8 +444,7 @@ def announce_haul(db, send, now):
                 (person_id, haul.year, days_before),
             ).fetchone()
             if row:
-                called = called_name(name, genders[person_id])
-                announced.setdefault((days_left, haul), []).append(called)
+                announced.setdefault((days_left, haul), []).append(called_names[person_id])
         for (days_left, haul), names in announced.items():
             send(days_left, haul, names)
             log.info('Announced the haul of %d member(s), %d days ahead', len(names), days_left)

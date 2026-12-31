@@ -67,8 +67,8 @@ class FakeHaulDb:
     """The members with a death date, and the reminders that have been sent already."""
 
     def __init__(self, members, sent=()):
-        # A member written without a gender or year has none in the database either.
-        self.members = [(*member, None, None)[:6] for member in members]
+        # A member written without a gender, year or father has none in the database either.
+        self.members = [(*member, None, None, None)[:7] for member in members]
         self.sent = set(sent)
 
     @contextmanager
@@ -245,6 +245,42 @@ class HaulNotificationTest(unittest.TestCase):
 
         sounds = [call.args[0].apns.payload.aps.sound for call in send.call_args_list]
         self.assertEqual(sounds, ['default', 'default', 'default'])
+
+
+class PatronymicTest(unittest.TestCase):
+    today = datetime(2026, 12, 12, 8, 0, tzinfo=worker.WIB)
+
+    def haul_names(self, *members):
+        send = MagicMock()
+        worker.announce_haul(FakeHaulDb(members), send, self.today)
+        return send.call_args.args[2]
+
+    def test_adds_bin_or_binti_with_the_father(self):
+        names = self.haul_names(
+            ('a', 'Abdul Karim (W)', 10, 7, 'male', None, 'Munawar (W)'),
+            ('b', 'Siti Aminah', 10, 7, 'female', None, 'H. Asrori (W)'),
+        )
+
+        self.assertEqual(names, [
+            'almarhum Abdul Karim bin Munawar',
+            'almarhumah Siti Aminah binti H. Asrori',
+        ])
+
+    def test_leaves_out_bin_without_a_father_or_a_gender(self):
+        names = self.haul_names(
+            ('a', 'Abdul Karim', 10, 7, 'male'),
+            ('b', 'Slamet', 10, 7, None, None, 'Munawar'),
+        )
+
+        self.assertEqual(names, ['almarhum Abdul Karim', 'Slamet'])
+
+    def test_the_fortieth_day_reminder_names_the_father_too(self):
+        send = MagicMock()
+        member = ('a', 'Abdul Karim', 30, 5, 'male', 1448, 'Munawar (W)')
+
+        worker.announce_milestones(FakeHaulDb([member]), send, self.today)
+
+        self.assertEqual(send.call_args.args[3], ['almarhum Abdul Karim bin Munawar'])
 
 
 class MilestoneNotificationTest(unittest.TestCase):

@@ -113,6 +113,21 @@ describe('Death dates with the real runtime database role', () => {
       expect(rows.every(row => ['male', 'female'].includes(row.gender))).toBe(true);
     });
 
+    test('reads the name of the father through the view', async () => {
+      const { graph } = normalizeSource(source);
+      const men = new Map(graph.people.filter(person => person.gender === 'male').map(person => [person.id, person.name]));
+      const fathersByUnion = new Map(graph.unions.map(union => [union.id, union.partnerIds.find(id => men.has(id))]));
+      const link = graph.childLinks.find(item => fathersByUnion.get(item.unionId) && item.childId !== deceasedId && item.childId !== otherId)!;
+      await saveDeathDates(admin, [{ personId: link.childId, name: 'z', day: 1, month: 1, year: null }]);
+      try {
+        const rows = await asWorker(tx => tx.$queryRaw<Array<{ father_name: string }>>`
+          SELECT father_name FROM silsilah_haul.person_haul WHERE person_id = ${link.childId}`);
+        expect(rows).toEqual([{ father_name: men.get(fathersByUnion.get(link.unionId)!) }]);
+      } finally {
+        await admin.$executeRaw`DELETE FROM silsilah_haul.death_date WHERE person_id = ${link.childId}`;
+      }
+    });
+
     test('leaves out members who are no longer active', async () => {
       await admin.$executeRaw`UPDATE "Person" SET active = false WHERE id = ${otherId}`;
       try {
