@@ -236,6 +236,16 @@ class HaulNotificationTest(unittest.TestCase):
         self.assertEqual(message['data'], {'screen': 'Wafat'})
         messaging.send.assert_called_once()
 
+    def test_every_notification_has_a_sound_on_ios(self):
+        day = date(2026, 12, 19)
+        with unittest.mock.patch.object(worker.messaging, 'send') as send:
+            worker.send_new_photos_notification(12)
+            worker.send_haul_notification(7, worker.Hijri(1448, 7, 10), ['Abdul Karim'])
+            worker.send_milestone_notification(7, 40, day, ['Abdul Karim'])
+
+        sounds = [call.args[0].apns.payload.aps.sound for call in send.call_args_list]
+        self.assertEqual(sounds, ['default', 'default', 'default'])
+
 
 class MilestoneNotificationTest(unittest.TestCase):
     # Saturday 19 December 2026 (10 Rajab 1448 H) is 7 days from today. It is the 40th day for a

@@ -240,6 +240,10 @@ def process_pending(db, storage, model):
             log.exception('Photo %s failed', photo_id)
 
 
+# iOS shows a notification without a sound unless it names one. Android ignores this.
+IOS_SOUND = messaging.APNSConfig(payload=messaging.APNSPayload(aps=messaging.Aps(sound='default')))
+
+
 def send_new_photos_notification(count):
     # No names or pictures: a notification also shows on the lock screen.
     messaging.send(messaging.Message(
@@ -250,6 +254,7 @@ def send_new_photos_notification(count):
         ),
         # The app opens this screen when the notification is tapped.
         data={'screen': 'Memori'},
+        apns=IOS_SOUND,
     ))
 
 
@@ -305,6 +310,7 @@ def send_haul_notification(days_left, haul, names):
         ),
         # The app opens the haul calendar when the notification is tapped.
         data={'screen': 'Wafat'},
+        apns=IOS_SOUND,
     ))
 
 
@@ -352,6 +358,7 @@ def send_milestone_notification(days_left, day_count, date, names):
         ),
         # The app opens the haul calendar when the notification is tapped.
         data={'screen': 'Wafat'},
+        apns=IOS_SOUND,
     ))
 
 
