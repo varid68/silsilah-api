@@ -43,7 +43,7 @@ HAUL_TITLES = {'male': 'almarhum', 'female': 'almarhumah'}
 # The word between a member's name and their father's name.
 HAUL_PATRONYMICS = {'male': 'bin', 'female': 'binti'}
 # A haul is announced this many days ahead.
-HAUL_REMINDER_DAYS = (30, 7)
+HAUL_REMINDER_DAYS = (7,)
 # A reminder the worker missed (for example while it was down) is still sent this many days late.
 HAUL_LATE_DAYS = 1
 # The days after a death that are remembered. The day of death is day 1.

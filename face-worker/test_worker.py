@@ -114,10 +114,10 @@ class HaulNotificationTest(unittest.TestCase):
         days_left, haul, names = send.call_args.args
         self.assertEqual((days_left, haul.day, haul.month, names), (7, 10, 7, ['Abdul Karim']))
 
-    def test_reminds_thirty_days_before_the_haul(self):
+    def test_no_longer_reminds_thirty_days_before_the_haul(self):
         _, send = self.announce([('a', 'Abdul Karim', 3, 8)])
 
-        self.assertEqual(send.call_args.args[0], 30)
+        send.assert_not_called()
 
     def test_stays_quiet_on_other_days(self):
         _, send = self.announce([('a', 'Abdul Karim', 11, 7), ('b', 'Siti Aminah', 4, 8)])
@@ -172,9 +172,10 @@ class HaulNotificationTest(unittest.TestCase):
         self.assertEqual(send.call_args.args[2], ['Khunayati', 'Slamet', 'Yusuf Musyadad'])
 
     def test_sends_one_notification_for_each_distance(self):
-        _, send = self.announce([('a', 'Abdul Karim', 10, 7), ('b', 'Siti Aminah', 3, 8)])
+        # 9 Rajab is 6 days away: the reminder of yesterday, sent one day late.
+        _, send = self.announce([('a', 'Abdul Karim', 10, 7), ('b', 'Siti Aminah', 9, 7)])
 
-        self.assertEqual(sorted(call.args[0] for call in send.call_args_list), [7, 30])
+        self.assertEqual(sorted(call.args[0] for call in send.call_args_list), [6, 7])
 
     def test_a_death_on_the_30th_has_the_haul_on_the_29th_of_a_short_month(self):
         # 29 Rabiul Awal 1448 H (a month of 29 days) is 11 September 2026.
@@ -223,8 +224,8 @@ class HaulNotificationTest(unittest.TestCase):
             'Haul almarhum Abdul Karim 7 hari lagi (10 Rajab).',
         )
         self.assertEqual(
-            worker.haul_message(30, haul, ['almarhumah Siti Aminah', 'Slamet', 'Yusuf']),
-            'Haul almarhumah Siti Aminah dan 2 lainnya 30 hari lagi (10 Rajab).',
+            worker.haul_message(7, haul, ['almarhumah Siti Aminah', 'Slamet', 'Yusuf']),
+            'Haul almarhumah Siti Aminah dan 2 lainnya 7 hari lagi (10 Rajab).',
         )
 
     def test_the_notification_opens_the_haul_calendar(self):

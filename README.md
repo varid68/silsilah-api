@@ -314,14 +314,14 @@ Tanpa variabel itu, notifikasi dimatikan dan worker tetap mencari wajah.
 
 #### Pengingat haul
 
-Worker yang sama mengirim pengingat 30 hari dan 7 hari sebelum haul ("Haul almarhum Abdul Karim
+Worker yang sama mengirim pengingat 7 hari sebelum haul ("Haul almarhum Abdul Karim
 bin Ahmad 7 hari lagi (10 Rajab)") ke topik FCM `haul`. Anggota perempuan disebut "almarhumah" dan
 "binti"; yang ayahnya tidak tercatat (misalnya menantu) tanpa bin/binti, dan yang gendernya belum
 diisi hanya disebut namanya. Aplikasi berlangganan topik itu selama notifikasi diizinkan, masuk
 akun atau tidak. Tanggal dan nama ayah diambil dari `silsilah_haul.person_haul` (view atas
 `death_date` dan data keluarga aktif, sehingga worker tidak perlu akses ke tabel `Person`).
 
-- Dicek tiap menit antara pukul 07.00 dan 20.00 WIB; tanggal hari ini + 30 dan + 7 diubah ke
+- Dicek tiap menit antara pukul 07.00 dan 20.00 WIB; tanggal hari ini + 7 diubah ke
   Hijriah (Umm al-Qura, pustaka `hijridate`) lalu dicocokkan dengan tanggal wafat. Wafat tanggal 30
   dihitung jatuh di tanggal 29 pada bulan yang hanya 29 hari, sama seperti aplikasi.
 - Pengingat yang terlewat (misalnya worker mati) masih dikirim terlambat paling banyak 1 hari.
