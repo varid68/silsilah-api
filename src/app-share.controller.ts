@@ -22,9 +22,7 @@ const androidPackage = 'com.silsilah';
 const iosBundleId = 'com.silsilah.asrori';
 const appleTeamIdPattern = /^[A-Z0-9]{10}$/;
 const playStoreUrl = `https://play.google.com/store/apps/details?id=${androidPackage}`;
-// TODO: temporary, the id of another app so the link can be tried. Replace it with the id of
-// Bani Asrori once the app is in App Store Connect.
-const appStoreUrl = 'https://apps.apple.com/us/app/dzikir-app-digital-tasbih/id1638489103';
+const appStoreUrl = 'https://apps.apple.com/app/id6855390837';
 const shareOrigin = 'https://asrori.vercel.app';
 const shareDescription =
   'Download Bani Asrori apps untuk melihat silsilah bani asrori 5 generasi';

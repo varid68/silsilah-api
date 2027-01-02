@@ -51,7 +51,7 @@ describe('Read-only HTTP API', () => {
 
   describe('public app share links', () => {
     const playStoreUrl = 'https://play.google.com/store/apps/details?id=com.silsilah';
-    const appStoreUrl = 'https://apps.apple.com/us/app/dzikir-app-digital-tasbih/id1638489103';
+    const appStoreUrl = 'https://apps.apple.com/app/id6855390837';
     const fingerprint = Array<string>(32).fill('AB').join(':');
 
     beforeEach(() => {
