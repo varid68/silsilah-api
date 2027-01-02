@@ -19,7 +19,7 @@ export const appleAppSiteAssociationPath = '.well-known/apple-app-site-associati
 export const sharePreviewPath = 'share-preview.png';
 
 const androidPackage = 'com.silsilah';
-const iosBundleId = 'com.baniasrori.silsilah';
+const iosBundleId = 'com.silsilah.asrori';
 const appleTeamIdPattern = /^[A-Z0-9]{10}$/;
 const playStoreUrl = `https://play.google.com/store/apps/details?id=${androidPackage}`;
 // TODO: temporary, the id of another app so the link can be tried. Replace it with the id of

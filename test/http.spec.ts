@@ -169,7 +169,7 @@ describe('Read-only HTTP API', () => {
         .expect('Content-Type', /application\/json/)
         .expect(200, {
           applinks: {
-            details: [{ appIDs: ['ABCDE12345.com.baniasrori.silsilah'], components: [{ '/': '/share' }] }],
+            details: [{ appIDs: ['ABCDE12345.com.silsilah.asrori'], components: [{ '/': '/share' }] }],
           },
         });
     });
